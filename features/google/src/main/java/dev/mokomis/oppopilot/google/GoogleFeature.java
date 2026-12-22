@@ -97,8 +97,9 @@ public final class GoogleFeature implements Feature {
               + " button and Hey Google stop working (the assistant session routes through Gemini),"
               + " and re-enabling it alone doesn't fix it until a soft reboot.",
           "Requests from the HeyTap store to disable or hide Play Store, Play Services, Google"
-              + " Services Framework, the Google app or Gemini are refused. You and every other app"
-              + " can still disable them.",
+              + " Services Framework, the Google app or Gemini are refused, and ColorOS's"
+              + " pms_restore safe mode is stopped from rolling Play Store back to its system"
+              + " stub. You and every other app can still disable them.",
           "Only covers the two OPPO store package names." + CAVEAT_RESTART);
 
   public static final Fix GLOBAL_SEARCH =

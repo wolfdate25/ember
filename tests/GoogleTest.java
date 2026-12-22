@@ -152,12 +152,17 @@ public final class GoogleTest {
     syntax.enableGoogleApp();
     syntax.setUpVector();
     syntax.read();
-    syntaxOnly().run(Shell.softReboot("Use KernelSU."));
-    check(!Shell.softReboot("Use KernelSU.").matches("(?s).*\\breboot\\s*(\\n|$).*"), "no plain reboot command");
-    check(Shell.softReboot("Use KernelSU.").contains("ksud soft-reboot"), "soft reboot only");
-    check(Shell.softReboot("Use KernelSU.").contains("pidof vectord"), "cleans up stale vectord via pidof before soft reboot");
-    check(!Shell.softReboot("Use KernelSU.").contains("pkill -9 -f"), "never uses pkill -f inside sh -c (would match itself)");
-    check(Shell.softReboot("Use KernelSU.").contains("ASH_STANDALONE=1"), "emulates soft reboot under BusyBox standalone when ksud UAPI mismatches");
+    String soft = Shell.softReboot("Use KernelSU.");
+    syntaxOnly().run(soft);
+    check(!soft.matches("(?s).*\\breboot\\s*(\\n|$).*"), "no plain reboot command");
+    check(soft.contains("ksud soft-reboot"), "soft reboot only");
+    check(soft.contains("pidof vectord"), "cleans up stale vectord via pidof before soft reboot");
+    check(!soft.contains("pkill -9 -f"), "never uses pkill -f inside sh -c (would match itself)");
+    check(soft.contains("ASH_STANDALONE=1"), "emulates soft reboot under BusyBox standalone when ksud UAPI mismatches");
+    check(soft.contains("persist.sys.boot_monitor.mode normal"), "resets ColorOS boot_monitor pms_restore mode");
+    check(soft.contains("sys.system_server.start_count 0"), "resets BootProtector start_count");
+    check(soft.contains("stop boot_monitor_service"), "restarts boot_monitor_service to clear in-memory loop counter");
+    check(soft.contains("/data/adb/emulated-soft-reboot.d/oppopilot-boot-monitor.sh"), "installs emulated-soft-reboot.d hook for direct KernelSU soft reboots");
     System.out.println("GoogleTest passed");
   }
 }

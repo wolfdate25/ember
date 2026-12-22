@@ -11,8 +11,10 @@ import java.lang.reflect.Method;
 import java.util.*;
 
 /**
- * system_server: stop OPPO's app store (HeyTap Market) disabling or hiding Google's core apps. Only
- * those callers and only disable/hide requests are blocked; the user and other apps are unaffected.
+ * system_server: stop OPPO's app store (HeyTap Market) disabling or hiding Google's core apps, and
+ * keep ColorOS 17's {@code pms_restore} ("special safe mode") from rolling Play Store back to its
+ * launcherless system stub ({@code GooglePlayServicesUpdater}). Only those callers / safe-mode
+ * rollbacks are blocked; the user and other apps are unaffected.
  */
 final class AppGuardHooks {
   private AppGuardHooks() {}
@@ -68,7 +70,52 @@ final class AppGuardHooks {
       HookEnv.hook(m, h);
       n++;
     }
+    n += installSpecialSafeModeGuard(cl);
     HookEnv.info("Google app guard hooks: " + n);
+  }
+
+  /**
+   * ColorOS 17's {@code boot_monitor_service} sets {@code persist.sys.boot_monitor.mode=pms_restore}
+   * after repeated system_server restarts, causing {@code PackageManagerServiceExtImpl} to skip
+   * {@code /data/app} updates for packages in {@code OplusOsPackageManagerHelper.getSpecialSafeModePackageSet()}
+   * (which includes {@code com.android.vending}). Excluding {@link #PROTECTED} packages prevents
+   * Play Store from reverting to the launcherless {@code GooglePlayServicesUpdater} stub.
+   */
+  private static int installSpecialSafeModeGuard(ClassLoader cl) {
+    try {
+      Class<?> helper = cl.loadClass("com.android.server.pm.OplusOsPackageManagerHelper");
+      Method m = helper.getDeclaredMethod("getSpecialSafeModePackageSet");
+      HookEnv.hook(
+          m,
+          chain -> {
+            Object res = chain.proceed();
+            if (!HookEnv.on(GoogleSettings.GUARD) || !(res instanceof Set)) return res;
+            Set<?> orig = (Set<?>) res;
+            boolean hasProtected = false;
+            for (String p : PROTECTED) {
+              if (orig.contains(p)) {
+                hasProtected = true;
+                break;
+              }
+            }
+            if (!hasProtected) return res;
+            Set<Object> filtered = new LinkedHashSet<>();
+            int removed = 0;
+            for (Object entry : orig) {
+              if (entry instanceof String && PROTECTED.contains(entry)) {
+                removed++;
+              } else {
+                filtered.add(entry);
+              }
+            }
+            HookEnv.info(
+                "excluded " + removed + " protected Google package(s) from ColorOS special safe mode");
+            return Collections.unmodifiableSet(filtered);
+          });
+      return 1;
+    } catch (Throwable ignored) {
+      return 0;
+    }
   }
 
   private static boolean blocks(Object pkg, Object state, String what) {

@@ -88,16 +88,39 @@ public final class Shell {
   }
 
   /**
+   * Resets ColorOS 17's {@code boot_monitor_service} and {@code BootProtector} restart counters so
+   * intentional userspace soft reboots do not trip {@code persist.sys.boot_monitor.mode=pms_restore}
+   * ("special safe mode", which skips {@code /data/app} updates for {@code com.android.vending} and
+   * reverts Google Play Store to its launcherless system stub) or escalate to a forced full reboot
+   * ({@code opex_incremental_disable} / {@code recovery}).
+   */
+  private static final String RESET_BOOT_MONITOR =
+      "rm -f /metadata/boot_monitor/clear_next_boot /metadata/boot_monitor/repair_exhausted 2>/dev/null || true; "
+          + "setprop persist.sys.boot_monitor.mode normal 2>/dev/null || /data/adb/ksu/bin/resetprop persist.sys.boot_monitor.mode normal 2>/dev/null || true; "
+          + "setprop sys.system_server.start_count 0 2>/dev/null || /data/adb/ksu/bin/resetprop sys.system_server.start_count 0 2>/dev/null || true; "
+          + "setprop sys.bootprotector.bootabnormal false 2>/dev/null || /data/adb/ksu/bin/resetprop sys.bootprotector.bootabnormal false 2>/dev/null || true; "
+          + "if [ -n \"$(getprop init.svc.boot_monitor_service 2>/dev/null)\" ]; then "
+          + "stop boot_monitor_service 2>/dev/null || true; "
+          + "sleep 0.2; "
+          + "start boot_monitor_service 2>/dev/null || true; "
+          + "fi; ";
+
+  /**
    * KernelSU soft reboot: stops any lingering Vector daemon so a duplicate instance cannot crash
-   * the new one on startup, then runs {@code ksud soft-reboot} detached so it outlives this root
-   * shell. When {@code ksud}'s UAPI version mismatches a late-loaded KernelSU kernel module (where
-   * {@code ksud soft-reboot} silently skips with exit 0), falls back to the same userspace-only
-   * emulated soft-reboot sequence under KernelSU's BusyBox standalone mode. Ember never runs a full
-   * reboot; on a temporary root that would lose root. {@code manual} is shown on refusal.
+   * the new one on startup, resets ColorOS's {@code boot_monitor_service} / {@code BootProtector}
+   * crash-loop state (and installs an {@code emulated-soft-reboot.d} hook so direct KernelSU
+   * soft reboots stay safe too), then runs {@code ksud soft-reboot} detached so it outlives this
+   * root shell. When {@code ksud}'s UAPI version mismatches a late-loaded KernelSU kernel module
+   * (where {@code ksud soft-reboot} silently skips with exit 0), falls back to the same
+   * userspace-only emulated soft-reboot sequence under KernelSU's BusyBox standalone mode. Ember
+   * never runs a full reboot; on a temporary root that would lose root. {@code manual} is shown on
+   * refusal.
    */
   public static String softReboot(String manual) {
     String ksud = "/data/adb/ksud";
     String bb = "/data/adb/ksu/bin/busybox";
+    String bmsHookDir = "/data/adb/emulated-soft-reboot.d";
+    String bmsHook = bmsHookDir + "/oppopilot-boot-monitor.sh";
     String how = manual.replace("'", "");
     return guard()
         + "[ -x " + ksud + " ] || fail 'KernelSU tools not found. " + how + "'\n"
@@ -110,10 +133,21 @@ public final class Shell {
         + "  [ -x " + bb + " ] || fail 'KernelSU UAPI mismatch (ksud='$KU', kernel='$KI') and busybox not found. " + how + "'\n"
         + "  EMULATE=1\n"
         + "fi\n"
+        + "if [ -d /data/adb ] && [ ! -L " + bmsHookDir + " ] && [ ! -L " + bmsHook + " ]; then\n"
+        + "  mkdir -p " + bmsHookDir + " 2>/dev/null || true\n"
+        + "  cat > " + bmsHook + ".tmp <<'OPPOPILOT_BMS'\n"
+        + "#!/system/bin/sh\n"
+        + RESET_BOOT_MONITOR + "\n"
+        + "OPPOPILOT_BMS\n"
+        + "  chmod 0755 " + bmsHook + ".tmp 2>/dev/null || true\n"
+        + "  mv -f " + bmsHook + ".tmp " + bmsHook + " 2>/dev/null || rm -f " + bmsHook + ".tmp 2>/dev/null || true\n"
+        + "fi\n"
         + "setsid sh -c 'sleep 1; "
         + "for p in $(pidof vectord 2>/dev/null); do kill -9 \"$p\" 2>/dev/null || true; done; "
         + "rm -f /data/adb/lspd/.cli_sock 2>/dev/null || true; "
-        + "if [ \"$1\" != 1 ]; then exec " + ksud + " soft-reboot; fi; "
+        + "if [ \"$1\" != 1 ]; then "
+        + RESET_BOOT_MONITOR
+        + "exec " + ksud + " soft-reboot; fi; "
         + "export ASH_STANDALONE=1; "
         + "export PATH=/data/adb/ksu/bin:/system/bin:/vendor/bin:$PATH; "
         + "/data/adb/ksu/bin/resetprop sys.boot_completed 0 2>/dev/null || setprop sys.boot_completed 0; "
@@ -123,6 +157,7 @@ public final class Shell {
         + "done; "
         + "stop; "
         + "i=0; while [ $i -lt 30 ]; do pidof zygote64 >/dev/null 2>&1 || break; sleep 0.2; i=$((i + 1)); done; "
+        + RESET_BOOT_MONITOR
         + "for d in /data/adb/modules/*; do "
         + "[ -d \"$d\" ] && [ ! -f \"$d/disable\" ] && [ ! -f \"$d/remove\" ] || continue; "
         + "[ -f \"$d/post-fs-data.sh\" ] && " + bb + " sh \"$d/post-fs-data.sh\" || true; "
