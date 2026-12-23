@@ -37,6 +37,7 @@ final class GoogleAppSpoof {
           f.setAccessible(true);
           unsafe = f.get(null);
         }
+      if (unsafe == null) throw new IllegalStateException("Unsafe instance not found");
       Method put = unsafeClass.getMethod("putObjectVolatile", Object.class, long.class, Object.class);
       Map<String, String> values = new LinkedHashMap<>();
       values.put("MANUFACTURER", "Google");
@@ -46,7 +47,15 @@ final class GoogleAppSpoof {
       values.put("PRODUCT", device);
       for (Map.Entry<String, String> e : values.entrySet()) {
         Field f = Build.class.getDeclaredField(e.getKey());
-        put.invoke(unsafe, Build.class, (long) (int) (Integer) offset.get(f), e.getValue());
+        Object rawOffset = offset.get(f);
+        if (!(rawOffset instanceof Integer)) {
+          throw new IllegalStateException("Unexpected Field.offset type for " + e.getKey());
+        }
+        long fieldOffset = Integer.toUnsignedLong((Integer) rawOffset);
+        if (fieldOffset == 0L || fieldOffset > 65536L) {
+          throw new IllegalStateException("Implausible Build field offset: " + fieldOffset);
+        }
+        put.invoke(unsafe, Build.class, fieldOffset, e.getValue());
       }
     } catch (Throwable t) {
       HookEnv.error("Pixel identity (Build) failed", t);

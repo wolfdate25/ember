@@ -111,7 +111,8 @@ public final class AudioModuleEntry extends XposedModule {
     }
     int n = 0;
     for (Method m : pwm.getDeclaredMethods()) {
-      if (!m.getName().equals("interceptKeyBeforeQueueing")) continue;
+      if (!m.getName().equals("interceptKeyBeforeQueueing") || m.getReturnType() != int.class)
+        continue;
       Class<?>[] p = m.getParameterTypes();
       if (p.length < 1 || !p[0].equals(KeyEvent.class)) continue;
       m.setAccessible(true);

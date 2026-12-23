@@ -38,13 +38,15 @@ final class ContextualSearchHooks {
     // The service only starts when the OEM config names a package; China builds leave it empty.
     List<Method> gates = HookEnv.methods(cl.loadClass("com.android.server.SystemServer"), "deviceHasConfigString");
     if (gates.isEmpty()) HookEnv.info("deviceHasConfigString not found; the service may not start");
-    for (Method m : gates)
+    for (Method m : gates) {
+      if (!HookEnv.returnsBoolean(m)) continue;
       HookEnv.hook(
           m,
           chain -> {
             if (HookEnv.on(GoogleSettings.CTS) && chain.getArgs().contains(configId)) return true;
             return chain.proceed();
           });
+    }
 
     Class<?> csms = cl.loadClass("com.android.server.contextualsearch.ContextualSearchManagerService");
     List<Class<?>> targets = new ArrayList<>();
@@ -54,9 +56,10 @@ final class ContextualSearchHooks {
     for (Class<?> target : targets) {
       for (Method m : target.getDeclaredMethods()) {
         String name = m.getName();
-        if (name.equals("getContextualSearchPackageName")) {
+        if (name.equals("getContextualSearchPackageName") && m.getReturnType() == String.class) {
           HookEnv.hook(m, chain -> HookEnv.on(GoogleSettings.CTS) ? GSA : chain.proceed());
-        } else if (name.equals("enforcePermission") || name.equals("enforceForegroundApp")) {
+        } else if ((name.equals("enforcePermission") || name.equals("enforceForegroundApp"))
+            && m.getReturnType() == void.class) {
           HookEnv.hook(
               m,
               chain ->

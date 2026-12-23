@@ -18,6 +18,7 @@ final class GlobalSearchHooks {
   private GlobalSearchHooks() {}
 
   private static volatile boolean installed;
+  private static volatile Method getProperty;
 
   static synchronized boolean install(ClassLoader cl) {
     if (installed) return false;
@@ -119,10 +120,12 @@ final class GlobalSearchHooks {
 
   private static String readTargetPkg() {
     try {
-      Object raw =
-          Class.forName("android.os.SystemProperties")
-              .getMethod("get", String.class, String.class)
-              .invoke(null, GlobalSearchSettings.PROP, "");
+      Method m = getProperty;
+      if (m == null) {
+        m = Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class);
+        getProperty = m;
+      }
+      Object raw = m.invoke(null, GlobalSearchSettings.PROP, "");
       return GlobalSearchSettings.normalize(raw == null ? "" : String.valueOf(raw));
     } catch (Throwable t) {
       return "";
@@ -130,29 +133,43 @@ final class GlobalSearchHooks {
   }
 
   private static Intent buildTargetIntent(String targetPkg) {
-    if (GlobalSearchSettings.BUILTIN_PKG.equals(targetPkg)) {
-      Intent i = new Intent(Intent.ACTION_MAIN);
-      i.setComponent(
-          new ComponentName(
-              GlobalSearchSettings.BUILTIN_PKG, GlobalSearchSettings.BUILTIN_ACTIVITY));
-      i.addFlags(
-          Intent.FLAG_ACTIVITY_NEW_TASK
-              | Intent.FLAG_ACTIVITY_CLEAR_TOP
-              | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-      return i;
-    }
     Context ctx = HookEnv.application();
-    if (ctx != null) {
-      Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(targetPkg);
+    if (ctx == null) return null;
+    try {
+      android.content.pm.PackageManager pm = ctx.getPackageManager();
+      if (pm == null) return null;
+      if (GlobalSearchSettings.BUILTIN_PKG.equals(targetPkg)) {
+        Intent i = new Intent(Intent.ACTION_MAIN);
+        i.setComponent(
+            new ComponentName(
+                GlobalSearchSettings.BUILTIN_PKG, GlobalSearchSettings.BUILTIN_ACTIVITY));
+        i.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        if (pm.resolveActivity(i, 0) == null) {
+          HookEnv.info("Global search target activity missing; falling back to stock: " + targetPkg);
+          return null;
+        }
+        return i;
+      }
+      Intent launch = pm.getLaunchIntentForPackage(targetPkg);
       if (launch != null) {
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        return launch;
+        if (pm.resolveActivity(launch, 0) != null) return launch;
       }
+      Intent fallback = new Intent(Intent.ACTION_MAIN);
+      fallback.addCategory(Intent.CATEGORY_LAUNCHER);
+      fallback.setPackage(targetPkg);
+      fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+      if (pm.resolveActivity(fallback, 0) == null) {
+        HookEnv.info("Global search target app unresolvable; falling back to stock: " + targetPkg);
+        return null;
+      }
+      return fallback;
+    } catch (Throwable t) {
+      HookEnv.error("Global search target resolution failed for " + targetPkg, t);
+      return null;
     }
-    Intent fallback = new Intent(Intent.ACTION_MAIN);
-    fallback.addCategory(Intent.CATEGORY_LAUNCHER);
-    fallback.setPackage(targetPkg);
-    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-    return fallback;
   }
 }

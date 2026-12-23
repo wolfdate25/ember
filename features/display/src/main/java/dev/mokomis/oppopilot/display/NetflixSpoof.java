@@ -54,7 +54,15 @@ final class NetflixSpoof {
       values.put("PRODUCT", profile.product);
       for (Map.Entry<String, String> e : values.entrySet()) {
         Field f = Build.class.getDeclaredField(e.getKey());
-        put.invoke(unsafe, Build.class, (long) (int) (Integer) offset.get(f), e.getValue());
+        Object rawOffset = offset.get(f);
+        if (!(rawOffset instanceof Integer)) {
+          throw new IllegalStateException("Unexpected Field.offset type for " + e.getKey());
+        }
+        long fieldOffset = Integer.toUnsignedLong((Integer) rawOffset);
+        if (fieldOffset == 0L || fieldOffset > 65536L) {
+          throw new IllegalStateException("Implausible Build field offset: " + fieldOffset);
+        }
+        put.invoke(unsafe, Build.class, fieldOffset, e.getValue());
       }
     } catch (Throwable t) {
       log.error("Netflix HDR identity (Build) failed", t);

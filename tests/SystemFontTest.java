@@ -94,6 +94,37 @@ public final class SystemFontTest {
       throw new AssertionError("LATIN var patch unexpected:\n" + patchedLatVar);
     }
 
+    // 4b. Pre-existing style/weight attributes on sans-serif <font> must NOT produce duplicate attributes,
+    //     and malformed XML must be rejected before any bind-mount.
+    String preAttrXml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            + "<familyset>\n"
+            + "  <family name=\"sans-serif\">\n"
+            + "    <font style=\"normal\" supportedAxes=\"wght,ital\">Roboto-Regular.ttf</font>\n"
+            + "  </family>\n"
+            + "  <family lang=\"ko\">\n"
+            + "    <font weight=\"400\" style=\"normal\" index=\"1\">NotoSansCJK-Regular.ttc</font>\n"
+            + "  </family>\n"
+            + "</familyset>\n";
+    String patchedPreAttr =
+        FontInspector.patchFontXml(
+            preAttrXml, FontInspector.SCOPE_ALL, "SysSans-En-Regular.ttf", true, false, false);
+    if (patchedPreAttr.contains("style=\"normal\" style=\"normal\"")
+        || !patchedPreAttr.contains("weight=\"400\"")) {
+      throw new AssertionError("pre-existing style attribute duplicated:\n" + patchedPreAttr);
+    }
+    try {
+      FontInspector.patchFontXml(
+          "<familyset><family name=\"sans-serif\"><font supportedAxes=\"wght\">Broken</family></familyset>",
+          FontInspector.SCOPE_LATIN,
+          "SysSans-En-Regular.ttf",
+          true,
+          false,
+          false);
+      throw new AssertionError("malformed XML was not rejected");
+    } catch (IllegalStateException expected) {
+    }
+
     // 5. Shell script syntax (`sh -n`) for font.sh and repository commands.
     Process shCheck =
         new ProcessBuilder("sh", "-n", "features/display/src/main/assets/oppopilot/display/font.sh")

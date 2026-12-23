@@ -585,6 +585,18 @@ final class VisibleCircleBridge {
                 remoteListener.getClassLoader(),
                 new Class<?>[] {remoteListener},
                 (p, method, args) -> {
+                  if (method.getDeclaringClass() == Object.class) {
+                    switch (method.getName()) {
+                      case "equals":
+                        return p == (args != null && args.length > 0 ? args[0] : null);
+                      case "hashCode":
+                        return System.identityHashCode(p);
+                      case "toString":
+                        return "Ember recents circle callback";
+                      default:
+                        return null;
+                    }
+                  }
                   if (method.getName().equals("onResult") && pending.getAndSet(false)) finish.run();
                   return null;
                 });

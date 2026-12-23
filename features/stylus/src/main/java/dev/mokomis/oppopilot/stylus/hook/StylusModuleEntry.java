@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.mokomis.oppopilot.stylus.hook;
 
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.util.Log;
 import android.view.InputEvent;
 import android.view.MotionEvent;
@@ -41,8 +43,10 @@ public final class StylusModuleEntry extends XposedModule {
   private Method setVsyncConfig;
 
   private volatile String activeWhitelistedPkg;
+  private volatile boolean uahBoostRequested;
 
-  private final Object uahLock = new Object();
+  private final Object uahInitLock = new Object();
+  private volatile Handler uahHandler;
   private Object uahClient;
   private Method uahAcquireEvent;
   private Method uahRelease;
@@ -105,7 +109,7 @@ public final class StylusModuleEntry extends XposedModule {
   private void onForegroundPackageChanged(Object modulator, String pkg) {
     String prev = activeWhitelistedPkg;
     if (prev != null && !prev.equals(pkg)) {
-      releaseUahBoost();
+      postReleaseUahBoost();
     }
     if (pkg == null || pkg.isEmpty() || !isWhitelisted(pkg)) {
       activeWhitelistedPkg = null;
@@ -153,64 +157,96 @@ public final class StylusModuleEntry extends XposedModule {
     }
   }
 
+  /**
+   * Runs on {@code system_server}'s {@code android.ui} input thread: never perform blocking Binder
+   * IPC or shared-lock waits inline here; offload all UAH work to {@link #uahWorker()}.
+   */
   private void handleStylusMotion(String pkg, MotionEvent ev) {
     int action = ev.getActionMasked();
     if (action == MotionEvent.ACTION_DOWN) {
       if (ev.getPointerCount() <= 0) return;
       int tool = ev.getToolType(0);
       if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) return;
-      if (!isWhitelisted(pkg)
-          || !StylusSettings.isUahBoostEnabled(getProp(StylusSettings.UAH_BOOST))) {
-        releaseUahBoost();
-        return;
-      }
-      acquireUahBoost(pkg);
+      uahBoostRequested = true;
+      Handler h = uahWorker();
+      if (h != null) h.post(() -> acquireUahBoostOnWorker(pkg));
     } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-      if (activeUahHandle > 0) {
-        releaseUahBoost();
+      if (uahBoostRequested) {
+        postReleaseUahBoost();
       }
     }
   }
 
-  private void acquireUahBoost(String pkg) {
-    synchronized (uahLock) {
-      if (!ensureUahClient()) return;
-      if (activeUahHandle > 0) {
-        try {
-          uahRelease.invoke(uahClient, activeUahHandle);
-        } catch (Throwable ignored) {
-        }
-        activeUahHandle = -1;
-      }
+  private Handler uahWorker() {
+    Handler h = uahHandler;
+    if (h != null) return h;
+    synchronized (uahInitLock) {
+      if (uahHandler != null) return uahHandler;
       try {
-        Object req =
-            uahEventRequestCtor.newInstance(
-                StylusSettings.UAH_EVENT_STYLUS_OPERATE,
-                pkg,
-                StylusSettings.UAH_TIMEOUT_MS,
-                null);
-        Object res = uahAcquireEvent.invoke(uahClient, req);
-        if (res instanceof Integer && (Integer) res > 0) {
-          activeUahHandle = (Integer) res;
-        }
+        HandlerThread t = new HandlerThread("EmberStylus-uah");
+        t.start();
+        uahHandler = new Handler(t.getLooper());
+        return uahHandler;
       } catch (Throwable t) {
-        note(Log.WARN, "UAH acquireEvent(157) failed", t);
+        note(Log.WARN, "Failed to start EmberStylus UAH worker thread", t);
+        return null;
       }
     }
   }
 
-  private void releaseUahBoost() {
-    synchronized (uahLock) {
-      if (activeUahHandle <= 0 || uahClient == null || uahRelease == null) {
-        activeUahHandle = -1;
-        return;
-      }
+  private void postReleaseUahBoost() {
+    uahBoostRequested = false;
+    Handler h = uahHandler;
+    if (h != null) {
+      h.removeCallbacksAndMessages(null);
+      h.post(this::releaseUahBoostOnWorker);
+    }
+  }
+
+  private void acquireUahBoostOnWorker(String pkg) {
+    if (!uahBoostRequested || !pkg.equals(activeWhitelistedPkg)) {
+      releaseUahBoostOnWorker();
+      return;
+    }
+    if (!isWhitelisted(pkg)
+        || !StylusSettings.isUahBoostEnabled(getProp(StylusSettings.UAH_BOOST))) {
+      releaseUahBoostOnWorker();
+      return;
+    }
+    if (!ensureUahClient()) return;
+    if (activeUahHandle > 0) {
       try {
         uahRelease.invoke(uahClient, activeUahHandle);
       } catch (Throwable ignored) {
       }
       activeUahHandle = -1;
     }
+    try {
+      Object req =
+          uahEventRequestCtor.newInstance(
+              StylusSettings.UAH_EVENT_STYLUS_OPERATE,
+              pkg,
+              StylusSettings.UAH_TIMEOUT_MS,
+              null);
+      Object res = uahAcquireEvent.invoke(uahClient, req);
+      if (res instanceof Integer && (Integer) res > 0) {
+        activeUahHandle = (Integer) res;
+      }
+    } catch (Throwable t) {
+      note(Log.WARN, "UAH acquireEvent(157) failed", t);
+    }
+  }
+
+  private void releaseUahBoostOnWorker() {
+    if (activeUahHandle <= 0 || uahClient == null || uahRelease == null) {
+      activeUahHandle = -1;
+      return;
+    }
+    try {
+      uahRelease.invoke(uahClient, activeUahHandle);
+    } catch (Throwable ignored) {
+    }
+    activeUahHandle = -1;
   }
 
   private boolean ensureUahClient() {

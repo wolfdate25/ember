@@ -5,6 +5,8 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.*;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Document;
 
 /**
  * Pure-Java TrueType/OpenType (SFNT) font inspector and ColorOS font XML patcher.
@@ -352,7 +354,29 @@ public final class FontInspector {
     if (!result.contains("<familyset") || !result.contains("</familyset>")) {
       throw new IllegalStateException("Patched font XML failed sanity check.");
     }
+    validateFontXml(result);
     return result;
+  }
+
+  private static void validateFontXml(String xml) {
+    if (xml.contains("<!DOCTYPE") || xml.contains("<!ENTITY")) {
+      throw new IllegalStateException("Patched font XML contains disallowed DTD/entity.");
+    }
+    try {
+      DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+      f.setExpandEntityReferences(false);
+      Document doc =
+          f.newDocumentBuilder()
+              .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+      if (doc.getDocumentElement() == null
+          || !"familyset".equals(doc.getDocumentElement().getNodeName())) {
+        throw new IllegalStateException("Patched font XML root element is not <familyset>.");
+      }
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new IllegalStateException("Patched font XML is malformed: " + e.getMessage(), e);
+    }
   }
 
   private static String patchKoreanFamilyBody(
@@ -401,6 +425,10 @@ public final class FontInspector {
         Pattern.compile(
             "(<family\\s+name=\"(?:sans-serif|roboto|sans-serif-condensed)\"[^>]*>)(.*?)(</family>)",
             Pattern.DOTALL);
+    Pattern fontOpenPat = Pattern.compile("<font\\b([^>]*)>");
+    Pattern hasWeightPat = Pattern.compile("\\bweight\\s*=");
+    Pattern hasStylePat = Pattern.compile("\\bstyle\\s*=");
+    Pattern supportedAxesPat = Pattern.compile("\\s*supportedAxes=\"([^\"]*)\"");
     Matcher m = famPat.matcher(xml);
     StringBuffer sb = new StringBuffer();
     while (m.find()) {
@@ -408,11 +436,29 @@ public final class FontInspector {
       String body = m.group(2);
       String close = m.group(3);
       if (!hasWght) {
-        // Static font: drop supportedAxes and axis children on Roboto-Regular.ttf / SysFont-Regular.ttf.
-        body = body.replaceAll("supportedAxes=\"[^\"]*\"", "weight=\"400\" style=\"normal\"");
+        // Static font: drop supportedAxes and axis children without duplicating existing
+        // weight/style attributes on <font> tags.
+        Matcher fm = fontOpenPat.matcher(body);
+        StringBuffer fbuf = new StringBuffer();
+        while (fm.find()) {
+          String attrs = fm.group(1);
+          if (supportedAxesPat.matcher(attrs).find()) {
+            String stripped = supportedAxesPat.matcher(attrs).replaceAll("").trim();
+            StringBuilder rebuilt = new StringBuilder();
+            if (!stripped.isEmpty()) rebuilt.append(' ').append(stripped);
+            if (!hasWeightPat.matcher(stripped).find()) rebuilt.append(" weight=\"400\"");
+            if (!hasStylePat.matcher(stripped).find()) rebuilt.append(" style=\"normal\"");
+            fm.appendReplacement(fbuf, Matcher.quoteReplacement("<font" + rebuilt + ">"));
+          } else {
+            fm.appendReplacement(fbuf, Matcher.quoteReplacement(fm.group(0)));
+          }
+        }
+        fm.appendTail(fbuf);
+        body = fbuf.toString();
         body = body.replaceAll("<axis\\s+tag=\"(?:wght|ital|wdth)\"[^>]*/>", "");
       } else if (!hasItal) {
         body = body.replace("supportedAxes=\"wght,ital\"", "supportedAxes=\"wght\"");
+        body = body.replace("supportedAxes=\"ital,wght\"", "supportedAxes=\"wght\"");
         body = body.replaceAll("<axis\\s+tag=\"ital\"[^>]*/>", "");
       }
       m.appendReplacement(sb, Matcher.quoteReplacement(open + body + close));

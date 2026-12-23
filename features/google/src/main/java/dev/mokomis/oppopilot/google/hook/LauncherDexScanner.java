@@ -40,7 +40,7 @@ final class LauncherDexScanner {
   static {
     Arrays.fill(OP_LEN, 1);
     int[] len2 = {
-      0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19, 0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29
+      0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19, 0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29, 0xfe, 0xff
     };
     for (int op : len2) OP_LEN[op] = 2;
     for (int op = 0x2d; op <= 0x3d; op++) OP_LEN[op] = 2;
@@ -48,13 +48,14 @@ final class LauncherDexScanner {
     for (int op = 0x90; op <= 0xaf; op++) OP_LEN[op] = 2;
     for (int op = 0xd0; op <= 0xe2; op++) OP_LEN[op] = 2;
     int[] len3 = {
-      0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24, 0x25, 0x26, 0x2a, 0x2b, 0x2c, 0xfa, 0xfb, 0xfc,
-      0xfd, 0xfe, 0xff
+      0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24, 0x25, 0x26, 0x2a, 0x2b, 0x2c, 0xfc, 0xfd
     };
     for (int op : len3) OP_LEN[op] = 3;
     for (int op = 0x6e; op <= 0x72; op++) OP_LEN[op] = 3;
     for (int op = 0x74; op <= 0x78; op++) OP_LEN[op] = 3;
-    OP_LEN[0x18] = 5;
+    OP_LEN[0xfa] = 4; // invoke-polymorphic (45cc)
+    OP_LEN[0xfb] = 4; // invoke-polymorphic/range (4rcc)
+    OP_LEN[0x18] = 5; // const-wide (51l)
   }
 
   static final class Result {
@@ -122,7 +123,8 @@ final class LauncherDexScanner {
         ZipEntry e = entries.nextElement();
         String name = e.getName();
         if (name.startsWith("classes") && name.endsWith(".dex") && !name.contains("/")) {
-          scans.add(parseDex(readAll(zip.getInputStream(e))));
+          DexScan parsed = parseDex(readAll(zip.getInputStream(e)));
+          if (parsed != null) scans.add(parsed);
         }
       }
       if (scans.isEmpty()) return null;
@@ -402,24 +404,34 @@ final class LauncherDexScanner {
       int[] off = new int[1];
       for (int ci = 0; ci < clsSize; ci++) {
         int cdOff = bb.getInt(clsOff + ci * 32 + 24);
-        if (cdOff == 0) continue;
+        if (cdOff <= 0 || cdOff >= dex.length) continue;
         off[0] = cdOff;
         int sfCnt = uleb(dex, off);
         int ifCnt = uleb(dex, off);
         int dmCnt = uleb(dex, off);
         int vmCnt = uleb(dex, off);
+        if (sfCnt < 0 || ifCnt < 0 || dmCnt < 0 || vmCnt < 0) continue;
+        boolean bad = false;
         for (int k = 0; k < sfCnt + ifCnt; k++) {
-          uleb(dex, off);
-          uleb(dex, off);
+          if (uleb(dex, off) < 0 || uleb(dex, off) < 0) {
+            bad = true;
+            break;
+          }
         }
-        for (int pass = 0; pass < 2; pass++) {
+        if (bad) continue;
+        for (int pass = 0; pass < 2 && !bad; pass++) {
           int count = pass == 0 ? dmCnt : vmCnt;
           int mid = 0;
           for (int k = 0; k < count; k++) {
-            mid += uleb(dex, off);
-            uleb(dex, off); // access flags
+            int delta = uleb(dex, off);
+            int access = uleb(dex, off);
             int codeOff = uleb(dex, off);
-            if (codeOff == 0) continue;
+            if (delta < 0 || access < 0 || codeOff < 0) {
+              bad = true;
+              break;
+            }
+            mid += delta;
+            if (codeOff == 0 || mid < 0 || mid >= methods.length) continue;
             MethodRef self = methods[mid];
             if ("<clinit>".equals(self.name)) continue;
             if (invokesAny(bb, codeOff, targetIds)) out.add(self);
@@ -429,7 +441,16 @@ final class LauncherDexScanner {
     }
   }
 
+  private static boolean validTable(int len, int size, int off, int elemBytes) {
+    if (size < 0) return false;
+    if (size == 0) return true;
+    if (off < 0) return false;
+    return (long) off + (long) size * elemBytes <= len;
+  }
+
   private static DexScan parseDex(byte[] dex) {
+    if (dex == null || dex.length < 112) return null;
+    if (dex[0] != 'd' || dex[1] != 'e' || dex[2] != 'x' || dex[3] != '\n') return null;
     ByteBuffer bb = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN);
     int strSize = bb.getInt(56), strOff = bb.getInt(60);
     int typeSize = bb.getInt(64), typeOff = bb.getInt(68);
@@ -437,13 +458,23 @@ final class LauncherDexScanner {
     int fieldSize = bb.getInt(80), fieldOff = bb.getInt(84);
     int methSize = bb.getInt(88), methOff = bb.getInt(92);
     int clsSize = bb.getInt(96), clsOff = bb.getInt(100);
+    if (!validTable(dex.length, strSize, strOff, 4)
+        || !validTable(dex.length, typeSize, typeOff, 4)
+        || !validTable(dex.length, protoSize, protoOff, 12)
+        || !validTable(dex.length, fieldSize, fieldOff, 8)
+        || !validTable(dex.length, methSize, methOff, 8)
+        || !validTable(dex.length, clsSize, clsOff, 32)) {
+      return null;
+    }
 
     String[] strings = new String[strSize];
     int sidStart = -1, sidCorner = -1, sidCuiCheck = -1, sidCuiLp = -1;
     int[] pos = new int[1];
     for (int i = 0; i < strSize; i++) {
-      pos[0] = bb.getInt(strOff + i * 4);
-      uleb(dex, pos); // utf16 len
+      int so = bb.getInt(strOff + i * 4);
+      if (so < 0 || so >= dex.length) return null;
+      pos[0] = so;
+      if (uleb(dex, pos) < 0) return null; // utf16 len
       int start = pos[0];
       int end = start;
       while (end < dex.length && dex[end] != 0) end++;
@@ -456,21 +487,33 @@ final class LauncherDexScanner {
     }
 
     String[] types = new String[typeSize];
-    for (int i = 0; i < typeSize; i++) types[i] = strings[bb.getInt(typeOff + i * 4)];
+    for (int i = 0; i < typeSize; i++) {
+      int dIdx = bb.getInt(typeOff + i * 4);
+      if (dIdx < 0 || dIdx >= strSize) return null;
+      types[i] = strings[dIdx];
+    }
 
     String[][] protoParams = new String[protoSize][];
     String[] protoRet = new String[protoSize];
     String[] empty = new String[0];
     for (int i = 0; i < protoSize; i++) {
       int base = protoOff + i * 12;
-      protoRet[i] = types[bb.getInt(base + 4)];
+      int rIdx = bb.getInt(base + 4);
+      if (rIdx < 0 || rIdx >= typeSize) return null;
+      protoRet[i] = types[rIdx];
       int pOff = bb.getInt(base + 8);
       if (pOff == 0) {
         protoParams[i] = empty;
       } else {
+        if (pOff < 0 || pOff + 4 > dex.length) return null;
         int psz = bb.getInt(pOff);
+        if (psz < 0 || (long) pOff + 4L + (long) psz * 2L > dex.length) return null;
         String[] ps = new String[psz];
-        for (int k = 0; k < psz; k++) ps[k] = types[bb.getShort(pOff + 4 + k * 2) & 0xffff];
+        for (int k = 0; k < psz; k++) {
+          int pt = bb.getShort(pOff + 4 + k * 2) & 0xffff;
+          if (pt >= typeSize) return null;
+          ps[k] = types[pt];
+        }
         protoParams[i] = ps;
       }
     }
@@ -481,6 +524,7 @@ final class LauncherDexScanner {
       int cIdx = bb.getShort(base) & 0xffff;
       int pIdx = bb.getShort(base + 2) & 0xffff;
       int nIdx = bb.getInt(base + 4);
+      if (cIdx >= typeSize || pIdx >= protoSize || nIdx < 0 || nIdx >= strSize) return null;
       methods[i] = new MethodRef(types[cIdx], strings[nIdx], protoParams[pIdx], protoRet[pIdx]);
     }
 
@@ -489,6 +533,7 @@ final class LauncherDexScanner {
       int base = fieldOff + i * 8;
       int cIdx = bb.getShort(base) & 0xffff;
       int nIdx = bb.getInt(base + 4);
+      if (cIdx >= typeSize || nIdx < 0 || nIdx >= strSize) return null;
       fields[i] = new FieldRef(types[cIdx], strings[nIdx]);
     }
 
@@ -496,24 +541,34 @@ final class LauncherDexScanner {
     int[] off = new int[1];
     for (int ci = 0; ci < clsSize; ci++) {
       int cdOff = bb.getInt(clsOff + ci * 32 + 24);
-      if (cdOff == 0) continue;
+      if (cdOff <= 0 || cdOff >= dex.length) continue;
       off[0] = cdOff;
       int sfCnt = uleb(dex, off);
       int ifCnt = uleb(dex, off);
       int dmCnt = uleb(dex, off);
       int vmCnt = uleb(dex, off);
+      if (sfCnt < 0 || ifCnt < 0 || dmCnt < 0 || vmCnt < 0) continue;
+      boolean bad = false;
       for (int k = 0; k < sfCnt + ifCnt; k++) {
-        uleb(dex, off);
-        uleb(dex, off);
+        if (uleb(dex, off) < 0 || uleb(dex, off) < 0) {
+          bad = true;
+          break;
+        }
       }
-      for (int pass = 0; pass < 2; pass++) {
+      if (bad) continue;
+      for (int pass = 0; pass < 2 && !bad; pass++) {
         int count = pass == 0 ? dmCnt : vmCnt;
         int mid = 0;
         for (int k = 0; k < count; k++) {
-          mid += uleb(dex, off);
-          uleb(dex, off);
+          int delta = uleb(dex, off);
+          int access = uleb(dex, off);
           int codeOff = uleb(dex, off);
-          if (codeOff == 0) continue;
+          if (delta < 0 || access < 0 || codeOff < 0) {
+            bad = true;
+            break;
+          }
+          mid += delta;
+          if (codeOff == 0 || mid < 0 || mid >= methSize) continue;
           MethodRef self = methods[mid];
           boolean isHandle =
               HANDLE_DESC.equals(self.owner)
@@ -562,28 +617,48 @@ final class LauncherDexScanner {
     return scan;
   }
 
+  private static int payloadStep(ByteBuffer bb, int base, int i, int insnsSize, int u) {
+    if (u == 0x0100) {
+      if (i + 2 > insnsSize) return -1;
+      int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
+      long step = (long) sz * 2L + 4L;
+      return (step <= 0 || i + step > insnsSize) ? -1 : (int) step;
+    }
+    if (u == 0x0200) {
+      if (i + 2 > insnsSize) return -1;
+      int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
+      long step = (long) sz * 4L + 2L;
+      return (step <= 0 || i + step > insnsSize) ? -1 : (int) step;
+    }
+    if (u == 0x0300) {
+      if (i + 4 > insnsSize) return -1;
+      int ew = bb.getShort(base + (i + 1) * 2) & 0xffff;
+      int cnt = bb.getInt(base + (i + 2) * 2);
+      if (cnt < 0) return -1;
+      long step = ((long) cnt * (long) ew + 1L) / 2L + 4L;
+      return (step <= 0 || i + step > insnsSize) ? -1 : (int) step;
+    }
+    return 0;
+  }
+
   private static int scanStrings(ByteBuffer bb, int codeOff, int s0, int s1, int s2, int s3) {
+    if (codeOff <= 0 || codeOff + 16 > bb.limit()) return 0;
     int insnsSize = bb.getInt(codeOff + 12);
     int base = codeOff + 16;
+    if (insnsSize <= 0 || (long) base + (long) insnsSize * 2L > bb.limit()) return 0;
     int mask = 0;
     int i = 0;
     while (i < insnsSize) {
       int u = bb.getShort(base + i * 2) & 0xffff;
-      if (u == 0x0100) {
-        int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        i += sz * 2 + 4;
-        continue;
-      } else if (u == 0x0200) {
-        int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        i += sz * 4 + 2;
-        continue;
-      } else if (u == 0x0300) {
-        int ew = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        int cnt = bb.getInt(base + (i + 2) * 2);
-        i += (cnt * ew + 1) / 2 + 4;
+      int pStep = payloadStep(bb, base, i, insnsSize, u);
+      if (pStep < 0) break;
+      if (pStep > 0) {
+        i += pStep;
         continue;
       }
       int op = u & 0xff;
+      int len = OP_LEN[op];
+      if (i + len > insnsSize) break;
       if (op == 0x1a || op == 0x1b) {
         int sid = op == 0x1a ? (bb.getShort(base + (i + 1) * 2) & 0xffff) : bb.getInt(base + (i + 1) * 2);
         if (sid == s0) mask |= 1;
@@ -591,66 +666,62 @@ final class LauncherDexScanner {
         else if (sid == s2) mask |= 4;
         else if (sid == s3) mask |= 8;
       }
-      i += OP_LEN[op];
+      i += len;
     }
     return mask;
   }
 
   private static boolean invokesAny(ByteBuffer bb, int codeOff, BitSet targetIds) {
+    if (codeOff <= 0 || codeOff + 16 > bb.limit()) return false;
     int insnsSize = bb.getInt(codeOff + 12);
     int base = codeOff + 16;
+    if (insnsSize <= 0 || (long) base + (long) insnsSize * 2L > bb.limit()) return false;
     int i = 0;
     while (i < insnsSize) {
       int u = bb.getShort(base + i * 2) & 0xffff;
-      if (u == 0x0100) {
-        int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        i += sz * 2 + 4;
-        continue;
-      } else if (u == 0x0200) {
-        int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        i += sz * 4 + 2;
-        continue;
-      } else if (u == 0x0300) {
-        int ew = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        int cnt = bb.getInt(base + (i + 2) * 2);
-        i += (cnt * ew + 1) / 2 + 4;
+      int pStep = payloadStep(bb, base, i, insnsSize, u);
+      if (pStep < 0) break;
+      if (pStep > 0) {
+        i += pStep;
         continue;
       }
       int op = u & 0xff;
+      int len = OP_LEN[op];
+      if (i + len > insnsSize) break;
       if ((op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78)) {
         int mid = bb.getShort(base + (i + 1) * 2) & 0xffff;
         if (targetIds.get(mid)) return true;
       }
-      i += OP_LEN[op];
+      i += len;
     }
     return false;
   }
 
   private static MethodScan fullScan(
       ByteBuffer bb, int codeOff, MethodRef self, MethodRef[] methods, FieldRef[] fields) {
-    int insnsSize = bb.getInt(codeOff + 12);
-    int base = codeOff + 16;
     Set<MethodRef> statics = new LinkedHashSet<>();
     Set<MethodRef> instances = new LinkedHashSet<>();
     Set<FieldRef> sgets = new LinkedHashSet<>();
+    if (codeOff <= 0 || codeOff + 16 > bb.limit()) {
+      return new MethodScan(self, Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
+    }
+    int insnsSize = bb.getInt(codeOff + 12);
+    int base = codeOff + 16;
+    if (insnsSize <= 0 || (long) base + (long) insnsSize * 2L > bb.limit()) {
+      return new MethodScan(self, Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
+    }
     int i = 0;
     while (i < insnsSize) {
       int u = bb.getShort(base + i * 2) & 0xffff;
-      if (u == 0x0100) {
-        int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        i += sz * 2 + 4;
-        continue;
-      } else if (u == 0x0200) {
-        int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        i += sz * 4 + 2;
-        continue;
-      } else if (u == 0x0300) {
-        int ew = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        int cnt = bb.getInt(base + (i + 2) * 2);
-        i += (cnt * ew + 1) / 2 + 4;
+      int pStep = payloadStep(bb, base, i, insnsSize, u);
+      if (pStep < 0) break;
+      if (pStep > 0) {
+        i += pStep;
         continue;
       }
       int op = u & 0xff;
+      int len = OP_LEN[op];
+      if (i + len > insnsSize) break;
       if (op == 0x71 || op == 0x77) {
         int mid = bb.getShort(base + (i + 1) * 2) & 0xffff;
         if (mid < methods.length) statics.add(methods[mid]);
@@ -661,7 +732,7 @@ final class LauncherDexScanner {
         int fid = bb.getShort(base + (i + 1) * 2) & 0xffff;
         if (fid < fields.length) sgets.add(fields[fid]);
       }
-      i += OP_LEN[op];
+      i += len;
     }
     return new MethodScan(
         self, new ArrayList<>(statics), new ArrayList<>(instances), new ArrayList<>(sgets));
@@ -669,14 +740,17 @@ final class LauncherDexScanner {
 
   private static int uleb(byte[] buf, int[] pos) {
     int res = 0, shift = 0, p = pos[0];
-    while (true) {
+    while (p < buf.length && shift < 35) {
       int b = buf[p++] & 0xff;
       res |= (b & 0x7f) << shift;
-      if ((b & 0x80) == 0) break;
+      if ((b & 0x80) == 0) {
+        pos[0] = p;
+        return res;
+      }
       shift += 7;
     }
     pos[0] = p;
-    return res;
+    return -1;
   }
 
   private static Class<?> resolveClass(ClassLoader cl, String desc) throws ClassNotFoundException {

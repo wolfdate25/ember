@@ -230,8 +230,10 @@ public final class ThemeStoreModuleEntry extends XposedModule {
                   ThemeStoreSettings.INSTALL_FAILED_ABORTED,
                   "Blocked by Ember themestore.noupdate");
     } catch (Throwable t) {
-      note(Log.ERROR, "ThemeStore: PackageManagerException construction failed", t);
-      throw new SecurityException("Blocked by Ember themestore.noupdate");
+      // Never throw an unchecked RuntimeException inside createInstallingSession (PASSTHROUGH on
+      // PackageInstaller's HandlerThread would crash system_server). Fail open instead.
+      note(Log.ERROR, "ThemeStore: PackageManagerException construction failed; failing open", t);
+      return;
     }
     throw pme;
   }

@@ -44,9 +44,11 @@ final class AppGuardHooks {
       XposedInterface.Hooker h;
       switch (m.getName()) {
         case "setApplicationEnabledSetting": // (pkg, state, flags, userId, callingPackage)
+          if (m.getReturnType() != void.class || m.getParameterCount() < 2) continue;
           h = chain -> blocks(chain.getArg(0), chain.getArg(1), "disabling") ? null : chain.proceed();
           break;
         case "setComponentEnabledSetting": // (ComponentName, state, flags, userId, callingPackage)
+          if (m.getReturnType() != void.class || m.getParameterCount() < 2) continue;
           h =
               chain -> {
                 Object cn = chain.getArg(0);
@@ -55,9 +57,11 @@ final class AppGuardHooks {
               };
           break;
         case "setComponentEnabledSettings": // (List<ComponentEnabledSetting>, userId, callingPackage)
+          if (m.getReturnType() != void.class || m.getParameterCount() < 1) continue;
           h = AppGuardHooks::filterBatch;
           break;
         case "setApplicationHiddenSettingAsUser": // (pkg, hidden, userId): boolean
+          if (!HookEnv.returnsBoolean(m) || m.getParameterCount() < 2) continue;
           h =
               chain ->
                   Boolean.TRUE.equals(chain.getArg(1)) && blocks(chain.getArg(0), 2, "hiding")
