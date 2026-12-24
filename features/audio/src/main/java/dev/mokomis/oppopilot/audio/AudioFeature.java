@@ -96,19 +96,22 @@ public final class AudioFeature implements Feature {
   public List<DashboardControl> dashboard(Context c, FeatureHost h) throws Exception {
     VolumeRepository volume = new VolumeRepository(h.root());
     VolumeRepository.State v = volume.read();
+    LhdcRepository.State lhdc = new LhdcRepository(new AndroidAssets(c), h.root()).read();
+    boolean lhdcActive = lhdc.active();
+    String lhdcDetail =
+        lhdc.prefixes.isEmpty()
+            ? "No Bluetooth prefixes added"
+            : lhdc.prefixes.size() + " prefix(es) saved";
+    String lhdcStatus =
+        lhdcActive
+            ? (lhdc.codec.isEmpty() ? "Bind mount active" : "Active · codec " + lhdc.codec)
+            : lhdc.prefixes.isEmpty() ? "Off" : "Saved, not mounted";
     return Arrays.asList(
         DashboardControl.link(
                 "Low-latency audio", "Switched on per app; there's no global override.", "apps")
             .fixes(LOW_LATENCY),
         new DashboardControl(
-                "LHDC allowlist",
-                "Chosen Bluetooth headphones, set on the Audio page",
-                "Per-device list",
-                null,
-                "audio",
-                "",
-                "",
-                null)
+                "LHDC allowlist", lhdcDetail, lhdcStatus, lhdcActive, "audio", "", "", null)
             .fixes(LHDC),
         new DashboardControl(
                 "Finer media volume",

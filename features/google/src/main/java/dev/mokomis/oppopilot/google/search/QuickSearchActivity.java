@@ -26,11 +26,16 @@ public final class QuickSearchActivity extends Activity {
   private static final String PREF_USAGE = "quick_search_usage";
   private static final int MAX_APPS_SHOWN = 8;
   private static final int MAX_RECENT_GRID = 10;
+  private static final long APP_CACHE_TTL_MS = 5 * 60 * 1000L;
+
+  private static volatile List<AppItem> cachedApps = Collections.emptyList();
+  private static volatile long cachedAtMs = 0L;
+  private static volatile boolean packageReceiverRegistered = false;
+  private static final Map<String, Drawable> ICON_CACHE = new ConcurrentHashMap<>();
 
   private final ExecutorService executor = Executors.newSingleThreadExecutor();
   private final Handler main = new Handler(Looper.getMainLooper());
-  private volatile List<AppItem> allApps = Collections.emptyList();
-  private final Map<String, Drawable> iconCache = new ConcurrentHashMap<>();
+  private volatile List<AppItem> allApps = cachedApps;
 
   private EditText input;
   private ImageButton clearBtn;
@@ -63,7 +68,9 @@ public final class QuickSearchActivity extends Activity {
       }
     }
     setContentView(buildUi());
-    loadAppsAsync();
+    ensurePackageWatcher();
+    if (!allApps.isEmpty()) renderResults("");
+    loadAppsAsync(false);
     focusKeyboard();
   }
 
@@ -71,11 +78,43 @@ public final class QuickSearchActivity extends Activity {
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
     setIntent(intent);
+    allApps = cachedApps;
     if (input != null) {
       input.setText("");
       focusKeyboard();
     }
-    loadAppsAsync();
+    if (!allApps.isEmpty()) renderResults("");
+    loadAppsAsync(false);
+  }
+
+  private void ensurePackageWatcher() {
+    if (packageReceiverRegistered) return;
+    synchronized (QuickSearchActivity.class) {
+      if (packageReceiverRegistered) return;
+      try {
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addDataScheme("package");
+        BroadcastReceiver watcher =
+            new BroadcastReceiver() {
+              @Override
+              public void onReceive(Context context, Intent intent) {
+                cachedAtMs = 0L;
+                ICON_CACHE.clear();
+              }
+            };
+        if (Build.VERSION.SDK_INT >= 33) {
+          getApplicationContext().registerReceiver(watcher, filter, Context.RECEIVER_EXPORTED);
+        } else {
+          getApplicationContext().registerReceiver(watcher, filter);
+        }
+        packageReceiverRegistered = true;
+      } catch (Throwable ignored) {
+      }
+    }
   }
 
   @Override
@@ -207,7 +246,15 @@ public final class QuickSearchActivity extends Activity {
     overridePendingTransition(0, 0);
   }
 
-  private void loadAppsAsync() {
+  private void loadAppsAsync(boolean force) {
+    final boolean fresh =
+        !force
+            && !cachedApps.isEmpty()
+            && (System.currentTimeMillis() - cachedAtMs) < APP_CACHE_TTL_MS;
+    if (fresh) {
+      allApps = cachedApps;
+      return;
+    }
     executor.execute(
         () -> {
           PackageManager pm = getPackageManager();
@@ -228,16 +275,23 @@ public final class QuickSearchActivity extends Activity {
             long last = prefs.getLong("t_" + ai.packageName, 0L);
             list.add(new AppItem(ai.packageName, ai.name, label, count, last));
           }
-          list.sort(
-              (a, b) -> {
-                int c = Long.compare(b.lastUsed, a.lastUsed);
-                if (c != 0) return c;
-                c = Integer.compare(b.launchCount, a.launchCount);
-                if (c != 0) return c;
-                return a.label.compareToIgnoreCase(b.label);
-              });
-          allApps = list;
+          sortByUsage(list);
+          List<AppItem> snapshot = Collections.unmodifiableList(list);
+          cachedApps = snapshot;
+          cachedAtMs = System.currentTimeMillis();
+          allApps = snapshot;
           main.post(() -> renderResults(input == null ? "" : input.getText().toString()));
+        });
+  }
+
+  private static void sortByUsage(List<AppItem> list) {
+    list.sort(
+        (a, b) -> {
+          int c = Long.compare(b.lastUsed, a.lastUsed);
+          if (c != 0) return c;
+          c = Integer.compare(b.launchCount, a.launchCount);
+          if (c != 0) return c;
+          return a.label.compareToIgnoreCase(b.label);
         });
   }
 
@@ -494,7 +548,7 @@ public final class QuickSearchActivity extends Activity {
   }
 
   private void bindAppIcon(ImageView iv, String pkg) {
-    Drawable cached = iconCache.get(pkg);
+    Drawable cached = ICON_CACHE.get(pkg);
     if (cached != null) {
       iv.setImageDrawable(cached);
       return;
@@ -504,7 +558,7 @@ public final class QuickSearchActivity extends Activity {
         () -> {
           try {
             Drawable d = getPackageManager().getApplicationIcon(pkg);
-            iconCache.put(pkg, d);
+            ICON_CACHE.put(pkg, d);
             main.post(
                 () -> {
                   if (pkg.equals(iv.getTag())) iv.setImageDrawable(d);
@@ -515,12 +569,25 @@ public final class QuickSearchActivity extends Activity {
   }
 
   private void launchApp(AppItem app) {
+    long now = System.currentTimeMillis();
     SharedPreferences prefs = getSharedPreferences(PREF_USAGE, MODE_PRIVATE);
     prefs
         .edit()
         .putInt("c_" + app.pkg, app.launchCount + 1)
-        .putLong("t_" + app.pkg, System.currentTimeMillis())
+        .putLong("t_" + app.pkg, now)
         .apply();
+    // Update in-memory cache immediately so the next open reflects this launch without rescanning.
+    List<AppItem> updated = new ArrayList<>(cachedApps.size());
+    for (AppItem item : cachedApps) {
+      if (item.pkg.equals(app.pkg) && item.activity.equals(app.activity)) {
+        updated.add(new AppItem(item.pkg, item.activity, item.label, item.launchCount + 1, now));
+      } else {
+        updated.add(item);
+      }
+    }
+    sortByUsage(updated);
+    cachedApps = Collections.unmodifiableList(updated);
+    allApps = cachedApps;
     try {
       Intent intent = new Intent(Intent.ACTION_MAIN);
       intent.addCategory(Intent.CATEGORY_LAUNCHER);

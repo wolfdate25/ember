@@ -67,6 +67,35 @@ final class AppsFeature implements Feature {
   };
   private static final int[] RATE_MODES = {0, 2, 3, 4};
 
+  private enum AppFilter {
+    ALL("All"),
+    CUSTOMIZED("Customized"),
+    REFRESH("Refresh"),
+    STYLUS("Stylus"),
+    AUDIO("Audio");
+
+    final String label;
+
+    AppFilter(String label) {
+      this.label = label;
+    }
+
+    boolean matches(AppEntry a) {
+      switch (this) {
+        case CUSTOMIZED:
+          return a.customized();
+        case REFRESH:
+          return a.mode != 0;
+        case STYLUS:
+          return a.stylus > 0;
+        case AUDIO:
+          return a.audio > 0;
+        default:
+          return true;
+      }
+    }
+  }
+
   private static final class Page {
     final Context context;
     final FeatureHost host;
@@ -76,9 +105,10 @@ final class AppsFeature implements Feature {
     final LinearLayout view;
     final TextView status;
     final EditText search;
-    final Switch customizedOnly;
+    final Map<AppFilter, TextView> filterChips = new EnumMap<>(AppFilter.class);
     final AppAdapter adapter = new AppAdapter();
     final List<AppEntry> apps = new ArrayList<>(), shown = new ArrayList<>();
+    AppFilter activeFilter = AppFilter.ALL;
     boolean stylusUnavailable;
 
     Page(Context c, FeatureHost h) {
@@ -96,10 +126,8 @@ final class AppsFeature implements Feature {
               + " apps you change are affected.",
           this::load);
 
-      LinearLayout tools = new LinearLayout(c);
-      tools.setGravity(Gravity.CENTER_VERTICAL);
       search = new EditText(c);
-      search.setHint("Search apps");
+      search.setHint("Search apps (name, package, 초성)");
       search.setSingleLine(true);
       search.setTextSize(Views.BODY);
       search.setTextColor(c.getColor(color.op_text));
@@ -107,22 +135,36 @@ final class AppsFeature implements Feature {
       search.setBackground(Views.rounded(c, c.getColor(color.op_surface_high), 24));
       search.setPadding(Views.dp(c, 18), 0, Views.dp(c, 18), 0);
       search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-      tools.addView(search, new LinearLayout.LayoutParams(0, Views.dp(c, 48), 1));
-      customizedOnly = new Switch(c);
-      customizedOnly.setText("Customized only");
-      customizedOnly.setTextSize(Views.CAPTION + 1);
-      customizedOnly.setTextColor(c.getColor(color.op_text_secondary));
-      customizedOnly.setSwitchPadding(Views.dp(c, 8));
-      customizedOnly.setMinHeight(Views.dp(c, 48));
-      customizedOnly.setThumbTintList(
-          new ColorStateList(
-              new int[][] {{android.R.attr.state_checked}, {}},
-              new int[] {c.getColor(color.op_primary), c.getColor(color.op_text_muted)}));
-      customizedOnly.setOnCheckedChangeListener((b, on) -> filter());
-      LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-2, -2);
-      fp.setMargins(Views.dp(c, 16), 0, 0, 0);
-      tools.addView(customizedOnly, fp);
-      view.addView(tools, new LinearLayout.LayoutParams(-1, -2));
+      view.addView(search, new LinearLayout.LayoutParams(-1, Views.dp(c, 48)));
+
+      HorizontalScrollView chipScroll = new HorizontalScrollView(c);
+      chipScroll.setHorizontalScrollBarEnabled(false);
+      LinearLayout chips = new LinearLayout(c);
+      chips.setPadding(0, Views.dp(c, 10), 0, Views.dp(c, 2));
+      for (AppFilter f : AppFilter.values()) {
+        TextView chip = new TextView(c);
+        chip.setText(f.label);
+        chip.setTextSize(Views.CAPTION + 1);
+        chip.setTypeface(Views.medium());
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(Views.dp(c, 14), Views.dp(c, 7), Views.dp(c, 14), Views.dp(c, 7));
+        chip.setMinHeight(Views.dp(c, 36));
+        chip.setOnClickListener(
+            v -> {
+              if (activeFilter != f) {
+                activeFilter = f;
+                updateFilterChips();
+                filter();
+              }
+            });
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
+        cp.setMargins(0, 0, Views.dp(c, 8), 0);
+        chips.addView(chip, cp);
+        filterChips.put(f, chip);
+      }
+      chipScroll.addView(chips);
+      view.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
+      updateFilterChips();
 
       status = Views.caption(view, "Loading installed apps…");
       status.setPadding(Views.dp(c, 4), Views.dp(c, 10), 0, Views.dp(c, 6));
@@ -241,15 +283,45 @@ final class AppsFeature implements Feature {
           });
     }
 
+    void updateFilterChips() {
+      for (Map.Entry<AppFilter, TextView> e : filterChips.entrySet()) {
+        boolean on = e.getKey() == activeFilter;
+        TextView chip = e.getValue();
+        chip.setBackground(
+            Views.rounded(
+                context,
+                context.getColor(on ? color.op_primary_container : color.op_surface_high),
+                18));
+        chip.setTextColor(
+            context.getColor(on ? color.op_on_primary_container : color.op_text_secondary));
+        chip.setSelected(on);
+      }
+    }
+
     void filter() {
-      String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
-      boolean onlyCustomized = customizedOnly.isChecked();
+      String q = search.getText().toString().trim();
       shown.clear();
       int customized = 0;
+      List<Map.Entry<AppEntry, Integer>> scored = new ArrayList<>();
       for (AppEntry a : apps) {
         if (a.customized()) customized++;
-        if ((a.label + " " + a.pkg).toLowerCase(Locale.ROOT).contains(q)
-            && (!onlyCustomized || a.customized())) shown.add(a);
+        if (!activeFilter.matches(a)) continue;
+        if (q.isEmpty()) {
+          shown.add(a);
+        } else {
+          int s = KoreanMatcher.score(q, a.label, a.pkg);
+          if (s > 0) scored.add(new AbstractMap.SimpleEntry<>(a, s));
+        }
+      }
+      if (!q.isEmpty()) {
+        scored.sort(
+            (x, y) -> {
+              int cmp = Integer.compare(y.getValue(), x.getValue());
+              return cmp != 0
+                  ? cmp
+                  : x.getKey().label.compareToIgnoreCase(y.getKey().label);
+            });
+        for (Map.Entry<AppEntry, Integer> e : scored) shown.add(e.getKey());
       }
       status.setText(
           apps.size()

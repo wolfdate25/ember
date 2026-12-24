@@ -203,7 +203,26 @@ public final class GoogleFeature implements Feature {
   public List<DashboardControl> dashboard(Context c, FeatureHost h) throws Exception {
     GoogleRepository repo = new GoogleRepository(h.root());
     Map<String, Integer> values = repo.readSwitchValues();
+    String gsTarget =
+        GlobalSearchSettings.normalize(
+            h.root()
+                .run(Shell.guard() + "getprop " + GlobalSearchSettings.PROP + " 2>/dev/null || true\n")
+                .trim());
+    boolean gsOn = !gsTarget.isEmpty();
     List<DashboardControl> out = new ArrayList<>();
+    out.add(
+        new DashboardControl(
+                "Global Search",
+                gsOn
+                    ? "Redirects to " + GlobalSearchSettings.labelFor(gsTarget)
+                    : "Stock HeyTap Global Search",
+                gsOn ? "Active on home swipe-down & dock" : "Off",
+                gsOn,
+                "google",
+                "",
+                "",
+                null)
+            .fixes(GLOBAL_SEARCH));
     Object[][] rows = {
       {CTS, GoogleSettings.CTS, "Circle to Search", "Long-press the gesture bar"},
       {CORNER_ASSIST, GoogleSettings.CORNER_ASSIST, "Corner swipe assistant", "Swipe from bottom corners for Google"},

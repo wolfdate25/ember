@@ -136,20 +136,54 @@ public final class DisplayFeature implements Feature {
             (c, root) -> new DisplayRepository(root).hookStatus()));
   }
 
-  public List<DashboardControl> dashboard(Context c, FeatureHost h) {
+  public List<DashboardControl> dashboard(Context c, FeatureHost h) throws Exception {
+    String rawPreset =
+        h.root()
+            .run(Shell.guard() + "getprop " + NetflixHdrSettings.PROP + " 2>/dev/null || true\n")
+            .trim();
+    String presetId = NetflixHdrSettings.normalize(rawPreset);
+    boolean netflixOn = !NetflixHdrSettings.OFF.equals(presetId);
+
+    SystemFontRepository.Status font =
+        new SystemFontRepository(h.root(), new AndroidAssets(c)).read();
+    String fontDetail;
+    String fontStatus;
+    if (font.mounted()) {
+      fontDetail =
+          (font.savedName.isEmpty() ? "Custom font" : font.savedName)
+              + " ("
+              + FontInspector.scopeLabel(font.savedScope)
+              + ")";
+      fontStatus =
+          font.activeMountCount
+              + " files mounted · cold-boot "
+              + (font.bootEnabled ? "ON" : "OFF");
+    } else if (font.hasSavedFont && !font.savedName.isEmpty()) {
+      fontDetail = "Stock active; saved font ready: " + font.savedName;
+      fontStatus = "Open Display to re-apply saved font";
+    } else {
+      fontDetail = "Stock ColorOS fonts";
+      fontStatus = "No custom font staged";
+    }
+
     return Arrays.asList(
         DashboardControl.link(
                 "Per-app refresh rate", "Adaptive, 60, 120 or 144 Hz, chosen per app.", "apps")
             .fixes(REFRESH),
-        DashboardControl.link(
+        new DashboardControl(
                 "Netflix HDR",
-                "Per-app device identity spoof inside Netflix for HDR10 / Dolby Vision.",
-                "display")
+                netflixOn
+                    ? "Spoofing as " + NetflixHdrSettings.labelFor(presetId) + " inside Netflix"
+                    : "Stock OPD2515 identity inside Netflix",
+                netflixOn ? "Preset active (configure on Display page)" : "Off",
+                netflixOn,
+                "display",
+                "",
+                "",
+                null)
             .fixes(NETFLIX_HDR),
-        DashboardControl.link(
-                "System font",
-                "Apply a custom .ttf/.otf font safely via bind mounts and soft reboot.",
-                "display")
+        new DashboardControl(
+                "System font", fontDetail, fontStatus, font.mounted(), "display", "", "", null)
             .fixes(SYSTEM_FONT));
   }
 

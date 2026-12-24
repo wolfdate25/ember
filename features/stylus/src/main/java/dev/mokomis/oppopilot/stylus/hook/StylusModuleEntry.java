@@ -6,7 +6,7 @@ import android.os.HandlerThread;
 import android.util.Log;
 import android.view.InputEvent;
 import android.view.MotionEvent;
-import dev.mokomis.oppopilot.core.Firmware;
+import dev.mokomis.oppopilot.core.HookSupport;
 import dev.mokomis.oppopilot.stylus.StylusSettings;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
@@ -38,8 +38,6 @@ public final class StylusModuleEntry extends XposedModule {
       "com.android.server.wm.PointerEventDispatcher";
 
   private boolean installed;
-  private Method getProperty;
-  private Method getIntProperty;
   private Method setVsyncConfig;
 
   private volatile String activeWhitelistedPkg;
@@ -65,12 +63,8 @@ public final class StylusModuleEntry extends XposedModule {
   }
 
   private synchronized void install(ClassLoader cl) {
-    if (installed || cl == null || !supported()) return;
-    try {
-      cl.loadClass("com.android.server.SystemServer");
-    } catch (Throwable notServicesLoader) {
+    if (installed || !HookSupport.isSupportedDevice() || !HookSupport.isSystemServerLoader(cl))
       return;
-    }
     installed = true;
     installVsyncModulatorHook(cl);
     installPointerBoostHook(cl);
@@ -277,35 +271,11 @@ public final class StylusModuleEntry extends XposedModule {
   // ---- Helpers ----
 
   private boolean isWhitelisted(String pkg) {
-    try {
-      Method m = getIntProperty;
-      if (m == null) {
-        m =
-            Class.forName("android.os.SystemProperties")
-                .getDeclaredMethod("getInt", String.class, int.class);
-        m.setAccessible(true);
-        getIntProperty = m;
-      }
-      return (Integer) m.invoke(null, StylusSettings.packagePropertyFor(pkg), 0) == 1;
-    } catch (Throwable ignored) {
-      return false;
-    }
+    return HookSupport.getIntProp(StylusSettings.packagePropertyFor(pkg), 0) == 1;
   }
 
   private String getProp(String key) {
-    try {
-      Method m = getProperty;
-      if (m == null) {
-        m =
-            Class.forName("android.os.SystemProperties")
-                .getMethod("get", String.class, String.class);
-        getProperty = m;
-      }
-      Object v = m.invoke(null, key, "");
-      return v == null ? "" : String.valueOf(v);
-    } catch (Throwable ignored) {
-      return "";
-    }
+    return HookSupport.getProp(key);
   }
 
   private void note(int priority, String message, Throwable t) {
@@ -313,22 +283,7 @@ public final class StylusModuleEntry extends XposedModule {
       if (t == null) log(priority, null, message);
       else log(priority, null, message, t);
     } catch (Throwable e) {
-      Log.println(
-          priority, TAG, t == null ? message : message + "\n" + Log.getStackTraceString(t));
+      HookSupport.logFallback(priority, TAG, message, t);
     }
-  }
-
-  private static boolean supported() {
-    String rom = "";
-    try {
-      rom =
-          String.valueOf(
-              Class.forName("android.os.SystemProperties")
-                  .getMethod("get", String.class)
-                  .invoke(null, "ro.build.version.oplusrom"));
-    } catch (Throwable ignored) {
-    }
-    return Firmware.MODEL.equals(android.os.Build.MODEL)
-        && Firmware.supported(android.os.Build.VERSION.SDK_INT, rom);
   }
 }

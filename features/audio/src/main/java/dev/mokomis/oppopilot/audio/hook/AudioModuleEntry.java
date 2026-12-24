@@ -5,7 +5,7 @@ package dev.mokomis.oppopilot.audio.hook;
 import android.util.Log;
 import android.view.KeyEvent;
 import dev.mokomis.oppopilot.audio.AudioSettings;
-import dev.mokomis.oppopilot.core.Firmware;
+import dev.mokomis.oppopilot.core.HookSupport;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
@@ -28,7 +28,6 @@ public final class AudioModuleEntry extends XposedModule {
   private static final int STREAM_MUSIC = 3, OPLUS_FORCED_STEP = 100;
 
   private boolean installed;
-  private Method getProperty;
 
   @Override
   public void onModuleLoaded(ModuleLoadedParam param) {
@@ -42,12 +41,8 @@ public final class AudioModuleEntry extends XposedModule {
   }
 
   private synchronized void install(ClassLoader cl) {
-    if (installed || cl == null || !supported()) return;
-    try {
-      cl.loadClass("com.android.server.SystemServer");
-    } catch (Throwable notServicesLoader) {
+    if (installed || !HookSupport.isSupportedDevice() || !HookSupport.isSystemServerLoader(cl))
       return;
-    }
     installed = true;
     installGranularVolume(cl);
     installVolumeUpSuppressor(cl);
@@ -140,19 +135,7 @@ public final class AudioModuleEntry extends XposedModule {
 
   /** The value Ember saved for a key; unset/unreadable/invalid reads as the default. */
   private int setting(String key) {
-    String raw = "";
-    try {
-      Method get = getProperty;
-      if (get == null) {
-        get =
-            Class.forName("android.os.SystemProperties")
-                .getMethod("get", String.class, String.class);
-        getProperty = get;
-      }
-      raw = (String) get.invoke(null, key, "");
-    } catch (Throwable ignored) {
-    }
-    return AudioSettings.value(key, raw);
+    return AudioSettings.value(key, HookSupport.getProp(key));
   }
 
   /** Logs through Vector (null tag → VectorContext with the module name), falling back to logcat. */
@@ -161,22 +144,7 @@ public final class AudioModuleEntry extends XposedModule {
       if (t == null) log(priority, null, message);
       else log(priority, null, message, t);
     } catch (Throwable e) {
-      Log.println(
-          priority, TAG, t == null ? message : message + "\n" + Log.getStackTraceString(t));
+      HookSupport.logFallback(priority, TAG, message, t);
     }
-  }
-
-  private static boolean supported() {
-    String rom = "";
-    try {
-      rom =
-          String.valueOf(
-              Class.forName("android.os.SystemProperties")
-                  .getMethod("get", String.class)
-                  .invoke(null, "ro.build.version.oplusrom"));
-    } catch (Throwable ignored) {
-    }
-    return Firmware.MODEL.equals(android.os.Build.MODEL)
-        && Firmware.supported(android.os.Build.VERSION.SDK_INT, rom);
   }
 }

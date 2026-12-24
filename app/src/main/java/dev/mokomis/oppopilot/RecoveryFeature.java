@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.mokomis.oppopilot;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.view.*;
 import android.widget.*;
 import dev.mokomis.oppopilot.core.*;
+import java.util.*;
 
 final class RecoveryFeature implements Feature {
   public String id() {
@@ -46,6 +51,61 @@ final class RecoveryFeature implements Feature {
         () -> {
           if (h instanceof MainActivity) ((MainActivity) h).showSetup();
         });
+
+    LinearLayout diag = Views.card(l);
+    Views.title(diag, "Diagnostics & Vector scope");
+    Views.body(
+        diag,
+        "Builds a sanitized summary (firmware, root mode, Vector scopes, hook load status and"
+            + " persist.ember.* switches — no tokens, ESN or accounts) for troubleshooting, or"
+            + " syncs Ember's Vector scope across all installed target apps in one step.");
+    TextView diagOutput = Views.output(diag, "Not collected yet.");
+    String[] lastReport = {""};
+    LinearLayout diagActions = Views.actions(diag);
+    Views.button(
+        diagActions,
+        "Collect report",
+        () ->
+            h.load(
+                "Collecting diagnostic report",
+                () -> buildDiagnosticReport(c, h.root()),
+                report -> {
+                  lastReport[0] = report;
+                  diagOutput.setText(report);
+                }));
+    Views.button(
+        diagActions,
+        "Copy report",
+        () -> {
+          if (lastReport[0].isEmpty()) {
+            h.message("Tap Collect report first.");
+            return;
+          }
+          ClipboardManager cm =
+              (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+          if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Ember diagnostic report", lastReport[0]));
+            h.message("Diagnostic report copied to clipboard.");
+          }
+        });
+    Views.button(
+        diagActions,
+        "Sync Vector scopes…",
+        () ->
+            h.confirm(
+                "Sync Ember's Vector scopes?",
+                "Turns Ember on in Vector and adds System Framework, System UI, System Launcher"
+                    + " plus installed Google, Netflix and Theme Store packages to Ember's scope"
+                    + " without removing other ticked apps.",
+                "Sync",
+                () ->
+                    h.task(
+                        "Syncing Vector scopes",
+                        () -> VectorCli.syncInstalledScopes(h.root()),
+                        msg -> {
+                          h.message(msg);
+                          h.softRebootPending("Vector scopes");
+                        })));
 
     LinearLayout inspect = Views.card(l);
     Views.title(inspect, "Backups and interrupted operations");
@@ -156,5 +216,97 @@ final class RecoveryFeature implements Feature {
           SoftReboot.fullRebootButton(rebootActions, h, mode, null);
         });
     return Views.scroll(l);
+  }
+
+  private static String buildDiagnosticReport(Context c, RootExecutor root) throws Exception {
+    String version = "unknown";
+    try {
+      PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+      version = pi.versionName + " (" + pi.getLongVersionCode() + ")";
+    } catch (Exception ignored) {
+    }
+    RootMode.Info rootMode = RootMode.detect(root);
+    VectorCli.invalidate(root);
+    VectorCli.Snapshot vec = null;
+    try {
+      vec = VectorCli.prefetch(root);
+    } catch (Exception ignored) {
+    }
+    String raw =
+        root.run(
+            Shell.guard()
+                + "echo @@sys\n"
+                + "echo \"rom=$(getprop ro.build.version.oplusrom)\"\n"
+                + "echo \"build=$(getprop ro.build.display.id)\"\n"
+                + "echo \"kernel=$(uname -r)\"\n"
+                + "echo \"slot=$(getprop ro.boot.slot_suffix)\"\n"
+                + "echo \"vbstate=$(getprop ro.boot.verifiedbootstate)\"\n"
+                + "echo \"opdrr_count=$(getprop | grep -c '^\\[persist\\.opdrr\\.' || true)\"\n"
+                + "echo \"font_status=$(cat /data/adb/oppopilot/fonts/status 2>/dev/null || echo stock)\"\n"
+                + "echo \"font_boot=$([ -f /data/adb/oppopilot/fonts/boot-enabled ] && echo on || echo off)\"\n"
+                + "echo \"font_pending=$([ -f /data/adb/oppopilot/fonts/boot-pending ] && echo yes || echo no)\"\n"
+                + "echo @@props\n"
+                + "getprop | grep '^\\[persist\\.ember\\.' | sort || true\n");
+    Map<String, List<String>> sec = VectorCli.sections(raw);
+    Map<String, String> sys = new LinkedHashMap<>();
+    for (String line : sec.getOrDefault("sys", Collections.emptyList())) {
+      int eq = line.indexOf('=');
+      if (eq > 0) sys.put(line.substring(0, eq), line.substring(eq + 1));
+    }
+    String build = sys.getOrDefault("build", Build.DISPLAY);
+    String kernel = sys.getOrDefault("kernel", System.getProperty("os.version", ""));
+    StringBuilder out = new StringBuilder();
+    out.append("Ember ").append(version).append('\n');
+    out.append("Device: ")
+        .append(Build.MODEL)
+        .append(" | ColorOS ")
+        .append(sys.getOrDefault("rom", "?"))
+        .append(" | Android ")
+        .append(Build.VERSION.RELEASE)
+        .append(" (SDK ")
+        .append(Build.VERSION.SDK_INT)
+        .append(")\n");
+    out.append("Build: ")
+        .append(build)
+        .append(" (tested=")
+        .append(Firmware.testedBuild(build, kernel))
+        .append(")\n");
+    out.append("Kernel: ").append(kernel).append('\n');
+    out.append("Slot: ")
+        .append(sys.getOrDefault("slot", "?"))
+        .append(" | VB: ")
+        .append(sys.getOrDefault("vbstate", "?"))
+        .append('\n');
+    out.append("Root: ").append(rootMode.label()).append('\n');
+    out.append("Refresh rules: ").append(sys.getOrDefault("opdrr_count", "0")).append('\n');
+    out.append("Font: ")
+        .append(sys.getOrDefault("font_status", "stock"))
+        .append(" (cold-boot=")
+        .append(sys.getOrDefault("font_boot", "off"))
+        .append(", pending=")
+        .append(sys.getOrDefault("font_pending", "no"))
+        .append(")\n");
+    if (vec == null || !vec.daemonPresent) {
+      out.append("Vector: unavailable\n");
+    } else {
+      Set<String> scopes = vec.scopePackages();
+      out.append("Vector Ember: ")
+          .append(vec.emberModule() == null ? "unknown" : vec.emberModule())
+          .append(" | scopes=")
+          .append(scopes == null ? "unknown" : new TreeSet<>(scopes))
+          .append('\n');
+      out.append("Hooks loaded: ")
+          .append("refresh=").append(vec.hasLog("Per-app refresh policy hook installed"))
+          .append(", audio=").append(vec.hasLog("Ember audio hooks ready in system"))
+          .append(", stylus=").append(vec.hasLog("Ember stylus hooks ready in system"))
+          .append(", google_sys=").append(vec.hasLog("Google integrations ready in system"))
+          .append(", themestore_sys=").append(vec.hasLog("ThemeStore: ready in system"))
+          .append(", themestore_app=").append(vec.hasLog("ThemeStore: ready ("))
+          .append('\n');
+    }
+    List<String> props = sec.getOrDefault("props", Collections.emptyList());
+    out.append("Active persist.ember.* (").append(props.size()).append("):\n");
+    for (String p : props) out.append("  ").append(p).append('\n');
+    return out.toString().trim();
   }
 }

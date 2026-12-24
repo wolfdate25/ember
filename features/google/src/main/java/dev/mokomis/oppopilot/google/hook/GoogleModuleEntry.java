@@ -2,7 +2,7 @@
 // Structure adapted from ColorCTS ModuleMain (MIT, see THIRD_PARTY_LICENSE_COLORCTS.txt).
 package dev.mokomis.oppopilot.google.hook;
 
-import dev.mokomis.oppopilot.core.Firmware;
+import dev.mokomis.oppopilot.core.HookSupport;
 import dev.mokomis.oppopilot.google.GoogleSettings;
 import io.github.libxposed.api.XposedModule;
 
@@ -27,12 +27,9 @@ public final class GoogleModuleEntry extends XposedModule {
   }
 
   private synchronized void installSystem(ClassLoader cl) {
-    if (systemInstalled || cl == null || !supported()) return;
-    try {
-      cl.loadClass("com.android.server.SystemServer");
-    } catch (Throwable notServicesLoader) {
-      return;
-    }
+    if (systemInstalled
+        || !HookSupport.isSupportedDevice()
+        || !HookSupport.isSystemServerLoader(cl)) return;
     systemInstalled = true;
     if (HookEnv.on(GoogleSettings.CTS)) run("contextual search", () -> ContextualSearchHooks.install(cl));
     if (HookEnv.on(GoogleSettings.HOTWORD)) run("Hey Google", () -> AssistantHooks.installHotword(cl));
@@ -47,7 +44,7 @@ public final class GoogleModuleEntry extends XposedModule {
 
   @Override
   public void onPackageReady(PackageReadyParam param) {
-    if (!param.isFirstPackage() || !supported()) return;
+    if (!param.isFirstPackage() || !HookSupport.isSupportedDevice()) return;
     boolean cts = HookEnv.on(GoogleSettings.CTS);
     boolean corner = HookEnv.on(GoogleSettings.CORNER_ASSIST);
     boolean power = HookEnv.on(GoogleSettings.POWER_KEY);
@@ -91,19 +88,5 @@ public final class GoogleModuleEntry extends XposedModule {
     } catch (Throwable t) {
       HookEnv.error(label + " hooks failed", t);
     }
-  }
-
-  private static boolean supported() {
-    String rom = "";
-    try {
-      rom =
-          String.valueOf(
-              Class.forName("android.os.SystemProperties")
-                  .getMethod("get", String.class)
-                  .invoke(null, "ro.build.version.oplusrom"));
-    } catch (Throwable ignored) {
-    }
-    return Firmware.MODEL.equals(android.os.Build.MODEL)
-        && Firmware.supported(android.os.Build.VERSION.SDK_INT, rom);
   }
 }

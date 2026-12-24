@@ -18,6 +18,18 @@ public final class VectorCli {
   public static final String EMBER = "dev.mokomis.oppopilot";
   private static final long CACHE_TTL_MS = 5_000L;
 
+  /** Core system processes always included when syncing Ember's full Vector scope. */
+  public static final String[] CORE_SCOPES = {
+    "system", "com.android.systemui", "com.android.launcher"
+  };
+
+  /** Optional user/vendor apps added to Ember's Vector scope when installed. */
+  public static final String[] OPTIONAL_SCOPES = {
+    "com.google.android.googlequicksearchbox",
+    "com.netflix.mediaclient",
+    "com.heytap.themestore"
+  };
+
   /** Shell snippet defining {@code APK} and {@code vcli()}. */
   public static final String SHELL_HELPER =
       "APK=/data/adb/modules/zygisk_vector/daemon.apk\n"
@@ -212,6 +224,64 @@ public final class VectorCli {
         .append(EMBER)
         .append("\",\"UID\":[0-9]*,\"STATUS\":\"enabled\"' || fail 'Vector did not turn Ember on.'\n");
     return s.toString();
+  }
+
+  /**
+   * Shell snippet (assuming {@link #SHELL_HELPER} is in scope) that enables Ember in Vector and
+   * adds all core scopes plus every installed optional app (Google, Netflix, Theme Store) without
+   * removing any other apps already ticked in Ember's scope.
+   */
+  public static String syncInstalledScopesScript() {
+    StringBuilder s =
+        new StringBuilder()
+            .append("[ -f \"$APK\" ] || fail 'Vector is not installed.'\n")
+            .append("vcli modules enable ")
+            .append(EMBER)
+            .append(" >/dev/null\n")
+            .append(
+                "cur=$(vcli --json scope ls "
+                    + EMBER
+                    + " | tr -d ' \\n' | grep -oE"
+                    + " '\"APP_PACKAGE\":\"[A-Za-z0-9._]+\",\"USER_ID\":[0-9]+' | sed -E"
+                    + " 's/\"APP_PACKAGE\":\"([^\"]+)\",\"USER_ID\":([0-9]+)/\\1\\/\\2/' || true)\n")
+            .append("add='");
+    for (int i = 0; i < CORE_SCOPES.length; i++) {
+      if (i > 0) s.append(' ');
+      s.append(CORE_SCOPES[i]).append("/0");
+    }
+    s.append("'\n");
+    for (String pkg : OPTIONAL_SCOPES) {
+      s.append("if pm list packages ")
+          .append(pkg)
+          .append(" | grep -qx 'package:")
+          .append(pkg)
+          .append("'; then add=\"$add ")
+          .append(pkg)
+          .append("/0\"; fi\n");
+    }
+    s.append("list=$(printf '%s\\n' $cur $add | sort -u | tr '\\n' ' ')\n")
+        .append("vcli scope set ")
+        .append(EMBER)
+        .append(" $list >/dev/null\n")
+        .append("after=$(vcli --json scope ls ")
+        .append(EMBER)
+        .append(" | tr -d ' \\n')\n")
+        .append("printf '%s' \"$after\" | grep -q '\"APP_PACKAGE\":\"system\"' || fail 'Vector did not save Ember'\"'\"'s scope.'\n")
+        .append("mods=$(vcli --json modules ls | tr -d ' \\n')\n")
+        .append("printf '%s' \"$mods\" | grep -q '\"PACKAGE\":\"")
+        .append(EMBER)
+        .append("\",\"UID\":[0-9]*,\"STATUS\":\"enabled\"' || fail 'Vector did not turn Ember on.'\n")
+        .append("echo \"$list\"\n");
+    return s.toString();
+  }
+
+  /** Enables Ember in Vector and syncs core + installed optional scopes, preserving others. */
+  public static String syncInstalledScopes(RootExecutor root) throws Exception {
+    String out =
+        root.run(
+            Shell.guard() + Shell.lock("vector") + SHELL_HELPER + syncInstalledScopesScript(), 60);
+    invalidate(root);
+    return "Vector scopes synced (" + out.trim() + "). Soft reboot to apply system hooks.";
   }
 
   /** Splits output marked with {@code @@name} section headers into trimmed non-empty lines. */

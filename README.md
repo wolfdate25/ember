@@ -1,26 +1,22 @@
 # Ember
 
-**One root app that fixes what holds the OPPO Pad Mini (OPD2515) back, especially for game streaming. Now updated for ColorOS 17 china ROM on temproot with Google AI integrations and another feature or 2**
+**One root app that fixes what holds the OPPO Pad Mini (OPD2515) back on ColorOS 17 China ROM — supporting both permanent KernelSU root (`init_boot` patched) and temporary KernelSU root (Shark-en / TimerRoot late-load).**
 
-> **For ColorOS 17 (Android 17) on the OPPO Pad Mini (OPD2515).** This is a fork of [Mokomis/ember](https://github.com/Mokomis/ember) with Google Integrations (hey google hotword, hold bottom bar for Circle to Search, hold power button for gemini) an LHDC allowlist that fixes the lack of lhdc support, finer media-volume stepping, and a toggle (with a quick-settings tile) that disables the Volume-Up key so a telescopic controller can't keep pressing it. It is **no longer tied to one exact build**: the Wi-Fi driver patch is worked out from your own driver, and the other fixes run on any ColorOS 17. It has only been **tested on OPD2515_17.0.0.103(CN01)** (V17.0.0, kernel `6.12.69-android16-6-g242e1a07f878-ab15865446-4k`, rooted via the TimerRoot temporary KernelSU exploit), and should work just as well on newer exploitable ColorOS 17 builds — though a feature that hooks an OPPO internal class may stop working if a future build renames it or changes it heavily (it fails quietly and says so; it won't break the tablet). Root is assumed to be temporary: Ember only ever offers a KernelSU soft reboot.
+> **For ColorOS 17 (Android 17) on the OPPO Pad Mini (OPD2515).** This fork (`wolfdate25/ember`, descended from [Mokomis/ember](https://github.com/Mokomis/ember) and [okpossibility-oss/ember](https://github.com/okpossibility-oss/ember)) adds ColorOS 17.0.1 Circle to Search & corner-swipe assistant, built-in Spotlight Quick Search (with Korean Choseong search), Netflix HDR10/Dolby Vision per-app spoof, safe bind-mount System Font changer with cold-boot boot-loop protection, per-app low-latency stylus optimization, HeyTap Theme Store structural DEX hooks, ColorOS `boot_monitor` protection across soft reboots, LHDC allowlist, finer media volume, and a Volume-Up suppressor. Tested builds: **`OPD2515_17.0.0.103(CN01)`** and **`OPD2515_17.0.1.201(CN01)`** (other ColorOS 17 builds still run; the Wi-Fi driver patch is derived dynamically from your own stock driver and skipped untouched if its shape changes).
 
-**Version 1.2.7** · [Download](https://github.com/okpossibility-oss/ember/releases/latest) · [What was tested](docs/VERIFICATION.md) · [Recovery](docs/RECOVERY.md)
+**Version 1.4.5** · [Releases](https://github.com/wolfdate25/ember/releases/latest) · [Changelog](CHANGELOG.md) · [What was tested](docs/VERIFICATION.md) · [Recovery](docs/RECOVERY.md)
 
-Release APKs are signed with this certificate (SHA-256): `78:7C:E7:64:E1:08:21:73:C0:E8:F0:37:AB:33:F8:F3:AC:A7:A6:AD:A9:E8:69:85:6E:C0:06:A3:40:A1:52:E0`. Check with `apksigner verify --print-certs Ember-1.2.7.apk`.
+Release APKs from this fork are signed with certificate (SHA-256): `AF:39:8B:D3:63:C0:FF:C3:F4:81:E4:33:B7:EA:BC:59:C8:B1:E2:14:E3:B9:CD:49:E7:CA:C3:87:74:81:CA:A7`. Check with `apksigner verify --print-certs Ember-1.4.5.apk`.
 
-**Installing:** this release is signed with a different key from Mokomis's releases and from debug builds, so Android won't install it over them. Uninstall the old Ember first. That loses its root grant, Vector scope and history, but not root helpers or device settings.
+**Installing:** this fork is signed with a different key from upstream releases, so Android won't install it over upstream APKs. Uninstall the old Ember first if switching forks (root grant, Vector scope and history reset, while `/data/adb/oppopilot` helpers and device properties are preserved).
 
-**Requirements and Install steps: 
-1. Firmware OPD2515_17.0.0.103(CN01)
-2. Google app installed
-3. Shizuku installed and activated via adb : https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api
-4. KernelSU apk installed: https://github.com/tiann/KernelSU/releases/tag/v3.3.1
-5. Timer root to gain root (get here and compile:https://github.com/osamaassolimany-ui/TimerRoot or get build below
--     a. open timer root it should show shizuku activated, select prepare. Wait a few seconds, then select get root shell. Wait as it should take about a minute and you should have temporary root access and kernelsu should be active in jailbreak mode
-
-6. Install kernelsu modules Zgysk next: https://github.com/Dr-TSNG/ZygiskNext and JingMatrix/Vector: https://github.com/JingMatrix/Vector  IMPORTANT DONT REBOOT as youll lose root, dismiss reboot dialog, and go to mainscreeen on kernelsu and do a softreboot.
-7. Install the ember apk below, grant superuser access in kernelsu, and open vector in system notifications then enable all 4 required apps for ember to work properly (com.google.android.googlequicksearchbox, com.android.systemui, com.android.launcher, and system_server) apply and soft reboot.
-8. Open ember app and follow instruction, enable features as desired.
+**Requirements and Install steps:**
+1. OPPO Pad Mini (`OPD2515`) on ColorOS 17 / Android 17 (tested on `17.0.0.103(CN01)` and `17.0.1.201(CN01)`).
+2. KernelSU (`v3.3.1` recommended for `ksud` UAPI alignment) via either:
+   - **Permanent root** (`init_boot` patched with KernelSU LKM — `RootMode` detects `late_load: false`), or
+   - **Temporary root** (Shark-en / TimerRoot late-load — `RootMode` detects `late_load: true`, soft reboot only).
+3. KernelSU modules [Zygisk Next](https://github.com/Dr-TSNG/ZygiskNext) and [Vector](https://github.com/JingMatrix/Vector) (for Xposed hooks: refresh rate, Google integrations, audio volume/Vol-Up, stylus VRR/UAH, Netflix HDR, Theme Store).
+4. Install `Ember-1.4.5.apk`, grant superuser access in KernelSU, open Ember and run the Setup Checklist (or **Recovery → Sync Vector scopes…** to tick `system`, `com.android.systemui`, `com.android.launcher`, and installed `Google` / `Netflix` / `Theme Store` in one step), then **Soft reboot**.
 ## Why Ember exists
 
 The OPPO Pad Mini has the hardware for a great small tablet for game streaming: a 144 Hz screen, Wi-Fi 7 and a capable Adreno GPU. Out of the box, ColorOS and the stock firmware hold much of that back:
@@ -53,11 +49,14 @@ The tool locates the two MLO-guard branches by symbol and prints the new offsets
 | Problem | What Ember does |
 |---|---|
 | ColorOS picks each app's refresh rate | Lets you choose Adaptive, 60, 120 or 144 Hz per app, through a small hook loaded by Vector |
+| Netflix omits HDR10 / Dolby Vision for China OPD2515 | Per-app identity spoof inside Netflix only (Display tab) while keeping real hardware Widevine L1 untouched |
+| Custom Korean/Latin system fonts restricted on ColorOS | Inspects `.ttf`/`.otf` fonts, patches fallback XMLs cleanly and bind-mounts without touching `/system`; optional permanent-root cold-boot persistence with automatic boot-loop tripwire |
+| Third-party note apps miss stock Notes stylus latency | Per-app Goodix touch-IC sensitivity (`sys_touch_scene_config.xml`), 120 Hz lock, VRR VSync phase offset and optional UAH 157 scheduler boost (Apps & Stylus tabs) |
 | Low-latency audio only for allowlisted apps | Adds the apps you choose to both ColorOS audio allowlists, keeping every other entry |
 | LHDC only for headphones on ColorOS's list | Adds the Bluetooth address prefixes you choose to ColorOS's LHDC v3 allowlist, through a bind mount (Audio tab) |
 | ColorOS media volume jumps in big steps | Rescales the forced media-key step so the Volume keys move media volume in ~100 fine steps, through a small System Framework hook (Audio tab) |
 | A telescopic controller keeps pressing the Pad Mini's Volume-Up key | Drops the Volume-Up key in system_server while you choose, leaving Volume-Down and the slider; toggled on the Audio tab or a quick-settings tile |
-| No Circle to Search, "Hey Google" or Google assistant on China ColorOS | Google Integrations tab, merged from ColorCTS: gesture-bar Circle to Search, hotword permissions, power-button assistant, and protection of Google's apps from the HeyTap store |
+| No Circle to Search, "Hey Google", corner assistant or Global Search replacement on China ColorOS | Google Integrations tab: gesture-bar Circle to Search, built-in Spotlight Quick Search (Korean Choseong, calculator, settings, web), corner-swipe assistant, hotword permissions, power-button assistant, and Play Store / Google app protection (including `pms_restore` guard) |
 | HeyTap Theme Store region gate, unsigned local `.theme` rejection, 5-minute trial revert, and Theme Store updates | Theme Store tab: structural DEX hooks inside `com.heytap.themestore` with four independent opt-in switches (`region`, `local`, `trial`, `noupdate`); `noupdate` also rejects non-root/non-shell `PackageInstaller` sessions for Theme Store in System Framework |
 | 6 GHz networks hidden | Turns on the 6 GHz band in the radio's configuration, keeping the rest of the file |
 | Wi-Fi 7 link narrows to 80 MHz at light load | Loads a copy of the tablet's own Wi-Fi driver, changed to connect without multi-link, so the width never switches |

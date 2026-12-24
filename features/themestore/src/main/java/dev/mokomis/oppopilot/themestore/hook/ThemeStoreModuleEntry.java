@@ -6,7 +6,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInstaller;
 import android.util.Log;
-import dev.mokomis.oppopilot.core.Firmware;
+import dev.mokomis.oppopilot.core.HookSupport;
 import dev.mokomis.oppopilot.themestore.ThemeAnchors;
 import dev.mokomis.oppopilot.themestore.ThemeDex;
 import dev.mokomis.oppopilot.themestore.ThemeStoreSettings;
@@ -33,7 +33,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class ThemeStoreModuleEntry extends XposedModule {
   private static final String TAG = "EmberThemeStore";
-  private volatile Method getProperty;
   private boolean systemInstalled;
 
   @Override
@@ -51,12 +50,9 @@ public final class ThemeStoreModuleEntry extends XposedModule {
   // apply; every lookup below is guarded, and a miss is logged and skipped.
   @android.annotation.SuppressLint("SoonBlockedPrivateApi")
   private synchronized void installSystem(ClassLoader cl) {
-    if (systemInstalled || cl == null || !supported()) return;
-    try {
-      cl.loadClass("com.android.server.SystemServer");
-    } catch (Throwable notServicesLoader) {
-      return;
-    }
+    if (systemInstalled
+        || !HookSupport.isSupportedDevice()
+        || !HookSupport.isSystemServerLoader(cl)) return;
     systemInstalled = true;
 
     List<String> installed = new ArrayList<>();
@@ -242,7 +238,7 @@ public final class ThemeStoreModuleEntry extends XposedModule {
   public void onPackageReady(PackageReadyParam param) {
     if (!param.isFirstPackage()) return;
     if (!ThemeStoreSettings.PACKAGE.equals(param.getPackageName())) return;
-    if (!supported()) {
+    if (!HookSupport.isSupportedDevice()) {
       note(Log.INFO, "ThemeStore: unsupported device/firmware, skipped", null);
       return;
     }
@@ -584,24 +580,7 @@ public final class ThemeStoreModuleEntry extends XposedModule {
   }
 
   private boolean on(String key) {
-    return ThemeStoreSettings.enabled(key, getProp(key));
-  }
-
-  @android.annotation.SuppressLint("PrivateApi")
-  private String getProp(String key) {
-    try {
-      Method m = getProperty;
-      if (m == null) {
-        m =
-            Class.forName("android.os.SystemProperties")
-                .getMethod("get", String.class, String.class);
-        getProperty = m;
-      }
-      Object v = m.invoke(null, key, "");
-      return v == null ? "" : String.valueOf(v);
-    } catch (Throwable ignored) {
-      return "";
-    }
+    return ThemeStoreSettings.enabled(key, HookSupport.getProp(key));
   }
 
   private void note(int priority, String message, Throwable t) {
@@ -609,23 +588,7 @@ public final class ThemeStoreModuleEntry extends XposedModule {
       if (t == null) log(priority, null, message);
       else log(priority, null, message, t);
     } catch (Throwable e) {
-      Log.println(
-          priority, TAG, t == null ? message : message + "\n" + Log.getStackTraceString(t));
+      HookSupport.logFallback(priority, TAG, message, t);
     }
-  }
-
-  @android.annotation.SuppressLint("PrivateApi")
-  private static boolean supported() {
-    String rom = "";
-    try {
-      rom =
-          String.valueOf(
-              Class.forName("android.os.SystemProperties")
-                  .getMethod("get", String.class)
-                  .invoke(null, "ro.build.version.oplusrom"));
-    } catch (Throwable ignored) {
-    }
-    return Firmware.MODEL.equals(android.os.Build.MODEL)
-        && Firmware.supported(android.os.Build.VERSION.SDK_INT, rom);
   }
 }

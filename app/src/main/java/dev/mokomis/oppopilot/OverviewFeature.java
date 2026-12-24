@@ -49,6 +49,8 @@ final class OverviewFeature implements Feature {
     final Context c;
     final FeatureHost h;
     final LinearLayout root, banner, summary, sections;
+    final Switch activeOnly;
+    List<Section> lastFound = Collections.emptyList();
 
     Page(Context c, FeatureHost h) {
       this.c = c;
@@ -64,6 +66,23 @@ final class OverviewFeature implements Feature {
       root.addView(banner, new LinearLayout.LayoutParams(-1, -2));
       summary = new LinearLayout(c);
       root.addView(summary, new LinearLayout.LayoutParams(-1, -2));
+
+      LinearLayout filterRow = new LinearLayout(c);
+      filterRow.setGravity(Gravity.CENTER_VERTICAL);
+      filterRow.setPadding(Views.dp(c, 4), 0, Views.dp(c, 4), Views.dp(c, 12));
+      TextView filterHint = Views.caption(filterRow, "Filter controls");
+      filterHint.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+      activeOnly = new Switch(c);
+      activeOnly.setText("Active only");
+      activeOnly.setTextSize(Views.CAPTION + 1);
+      activeOnly.setTextColor(c.getColor(color.op_text_secondary));
+      activeOnly.setSwitchPadding(Views.dp(c, 8));
+      activeOnly.setMinHeight(Views.dp(c, 48));
+      Views.tint(activeOnly);
+      activeOnly.setOnCheckedChangeListener((b, on) -> renderSections());
+      filterRow.addView(activeOnly);
+      root.addView(filterRow, new LinearLayout.LayoutParams(-1, -2));
+
       sections = new LinearLayout(c);
       sections.setOrientation(LinearLayout.VERTICAL);
       Views.caption(sections, "Reading device status…");
@@ -129,6 +148,7 @@ final class OverviewFeature implements Feature {
     }
 
     void render(List<Section> found) {
+      lastFound = found;
       int active = 0, off = 0, unknown = 0;
       for (Section s : found)
         for (DashboardControl d : s.controls) {
@@ -142,9 +162,32 @@ final class OverviewFeature implements Feature {
       stat(String.valueOf(active), "Active", color.op_success);
       stat(String.valueOf(off), "Off", color.op_danger);
       stat(String.valueOf(unknown), "Unknown", color.op_text_secondary);
-      sections.removeAllViews();
-      for (Section s : found) section(s);
+      renderSections();
       renderUpdateBanner();
+    }
+
+    void renderSections() {
+      sections.removeAllViews();
+      boolean onlyOn = activeOnly.isChecked();
+      int shownSections = 0;
+      for (Section s : lastFound) {
+        if (!onlyOn) {
+          section(s);
+          shownSections++;
+        } else {
+          List<DashboardControl> activeControls = new ArrayList<>();
+          for (DashboardControl d : s.controls) {
+            if (Boolean.TRUE.equals(d.enabled)) activeControls.add(d);
+          }
+          if (!activeControls.isEmpty()) {
+            section(new Section(s.feature, activeControls, s.failed));
+            shownSections++;
+          }
+        }
+      }
+      if (onlyOn && shownSections == 0) {
+        Views.caption(sections, "No active fixes right now. Turn off Active only to see all controls.");
+      }
     }
 
     /** Dismissible "update available" notice at the top of the dashboard. */
@@ -322,10 +365,9 @@ final class OverviewFeature implements Feature {
       details.setOnClickListener(v -> h.openFeature(item.destination));
       footer.addView(details);
       footer.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1));
-      if (item.enabled != null) {
+      if (item.enabled != null && item.change != null) {
         Switch toggle = new Switch(c);
         toggle.setChecked(item.enabled);
-        toggle.setEnabled(item.change != null);
         toggle.setMinHeight(Views.dp(c, 48));
         Views.tint(toggle);
         toggle.setContentDescription(item.title + ": " + (item.enabled ? "on" : "off"));

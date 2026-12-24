@@ -2,7 +2,7 @@
 package dev.mokomis.oppopilot.display;
 
 import android.util.Log;
-import dev.mokomis.oppopilot.core.Firmware;
+import dev.mokomis.oppopilot.core.HookSupport;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
@@ -18,7 +18,6 @@ public final class ModuleEntry extends XposedModule {
       Pattern.compile(
           "(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+){1,})(?![A-Za-z0-9_])");
   private boolean installed;
-  private Method getIntProperty;
 
   @Override
   public void onModuleLoaded(ModuleLoadedParam param) {
@@ -41,12 +40,11 @@ public final class ModuleEntry extends XposedModule {
   public void onPackageReady(PackageReadyParam param) {
     if (!param.isFirstPackage()) return;
     if (!NetflixHdrSettings.NETFLIX_PACKAGE.equals(param.getPackageName())) return;
-    if (!Firmware.MODEL.equals(android.os.Build.MODEL)
-        || !Firmware.supported(android.os.Build.VERSION.SDK_INT, colorOs())) {
+    if (!HookSupport.isSupportedDevice()) {
       note(Log.INFO, "Unsupported device; Netflix HDR spoof skipped", null);
       return;
     }
-    String raw = systemProperty(NetflixHdrSettings.PROP);
+    String raw = HookSupport.getProp(NetflixHdrSettings.PROP);
     NetflixHdrSettings.Profile profile = NetflixHdrSettings.profileFor(raw);
     if (profile == null) {
       note(Log.INFO, "Netflix HDR spoof off", null);
@@ -78,17 +76,12 @@ public final class ModuleEntry extends XposedModule {
             + installed,
         null);
     if (installed) return;
-    if (!Firmware.MODEL.equals(android.os.Build.MODEL)
-        || !Firmware.supported(android.os.Build.VERSION.SDK_INT, colorOs())) {
+    if (!HookSupport.isSupportedDevice()) {
       note(Log.INFO, "Unsupported device; no refresh hook installed", null);
       return;
     }
     XposedInterface.HookHandle reviseHandle = null, pickHandle = null;
     try {
-      Class<?> systemProperties = Class.forName("android.os.SystemProperties");
-      getIntProperty = systemProperties.getDeclaredMethod("getInt", String.class, int.class);
-      getIntProperty.setAccessible(true);
-
       Class<?> policy = Class.forName(POLICY_CLASS, false, loader);
       Method revise =
           policy.getDeclaredMethod(
@@ -135,25 +128,7 @@ public final class ModuleEntry extends XposedModule {
           reviseHandle.unhook();
         } catch (Throwable ignored) {
         }
-      getIntProperty = null;
       note(Log.ERROR, "Unable to install refresh policy hook", t);
-    }
-  }
-
-  /** ColorOS version string, checked with the same rule as the setup checklist and Shell. */
-  private static String colorOs() {
-    return systemProperty("ro.build.version.oplusrom");
-  }
-
-  private static String systemProperty(String key) {
-    try {
-      Object val =
-          Class.forName("android.os.SystemProperties")
-              .getMethod("get", String.class)
-              .invoke(null, key);
-      return val == null ? "" : String.valueOf(val);
-    } catch (Throwable t) {
-      return "";
     }
   }
 
@@ -168,22 +143,16 @@ public final class ModuleEntry extends XposedModule {
       if (t == null) log(priority, null, message);
       else log(priority, null, message, t);
     } catch (Throwable e) {
-      Log.println(
-          priority, TAG, t == null ? message : message + "\n" + Log.getStackTraceString(t));
+      HookSupport.logFallback(priority, TAG, message, t);
     }
   }
 
   private int configuredMode(String reason) {
-    if (reason == null || getIntProperty == null) return 0;
+    if (reason == null) return 0;
     Matcher matcher = PACKAGE_PATTERN.matcher(reason);
     while (matcher.find()) {
-      try {
-        int mode =
-            (Integer) getIntProperty.invoke(null, RefreshRuleKey.propertyFor(matcher.group(1)), 0);
-        if (mode == 2 || mode == 3 || mode == 4) return mode;
-      } catch (Throwable ignored) {
-        return 0;
-      }
+      int mode = HookSupport.getIntProp(RefreshRuleKey.propertyFor(matcher.group(1)), 0);
+      if (mode == 2 || mode == 3 || mode == 4) return mode;
     }
     return 0;
   }

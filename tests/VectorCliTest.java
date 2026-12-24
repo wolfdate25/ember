@@ -96,6 +96,10 @@ public final class VectorCliTest {
         Shell.guard()
             + VectorCli.SHELL_HELPER
             + VectorCli.addScopeScript("system", "com.heytap.themestore"));
+    syntax.run(
+        Shell.guard()
+            + VectorCli.SHELL_HELPER
+            + VectorCli.syncInstalledScopesScript());
 
     System.out.println("PASS: VectorCli snapshot parsing, caching, invalidation and scope script");
   }
