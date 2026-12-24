@@ -68,6 +68,15 @@ public final class AppUpdateTest {
         "{\"tag_name\":\"v9.9.9\",\"assets\":[{\"name\":\"Ember-9.9.9.apk\",\"browser_download_url\":\"https://evil.example.com/Ember-9.9.9.apk\"}]}";
     check(AppUpdate.parse(evil) == null, "foreign-hosted apk gives no release");
 
+    // Long release notes (>10 KB with escapes) must not throw StackOverflowError.
+    String longBody = "Line with \\\"quotes\\\" and 한글\\n".repeat(400);
+    String longJson =
+        "{\"tag_name\":\"v1.4.5\",\"body\":\""
+            + longBody
+            + "\",\"assets\":[{\"name\":\"Ember-1.4.5.apk\",\"browser_download_url\":\"https://github.com/wolfdate25/ember/releases/download/v1.4.5/Ember-1.4.5.apk\"}]}";
+    AppUpdate.Release longRel = AppUpdate.parse(longJson);
+    check(longRel != null && longRel.notes.contains("Line with \"quotes\" and 한글"), "long body parsed without StackOverflowError");
+
     // No tag, or no apk asset → null.
     check(AppUpdate.parse("{\"name\":\"x\"}") == null, "no tag → null");
     check(AppUpdate.parse("{\"tag_name\":\"v1.0\",\"assets\":[]}") == null, "no apk asset → null");

@@ -77,26 +77,30 @@ public final class AppUpdate {
     return token.matches("[0-9a-f]{64}") ? token : null;
   }
 
-  /** Release notes (JSON "body"), decoded best-effort; empty when absent. */
+  /**
+   * Release notes (JSON "body"), decoded iteratively without recursive regex backtracking so long
+   * release notes never trigger {@link StackOverflowError}. Empty when absent.
+   */
   private static String notes(String json) {
-    String raw = group(json, "\"body\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
-    if (raw == null) return "";
+    Matcher key = Pattern.compile("\"body\"\\s*:\\s*\"").matcher(json);
+    if (!key.find()) return "";
     StringBuilder out = new StringBuilder();
-    for (int i = 0; i < raw.length(); i++) {
-      char c = raw.charAt(i);
-      if (c != '\\' || i + 1 >= raw.length()) {
+    for (int i = key.end(); i < json.length(); i++) {
+      char c = json.charAt(i);
+      if (c == '"') break;
+      if (c != '\\' || i + 1 >= json.length()) {
         out.append(c);
         continue;
       }
-      char n = raw.charAt(++i);
+      char n = json.charAt(++i);
       switch (n) {
         case 'n': out.append('\n'); break;
         case 'r': break;
         case 't': out.append('\t'); break;
         case 'u':
-          if (i + 4 < raw.length()) {
+          if (i + 4 < json.length()) {
             try {
-              out.append((char) Integer.parseInt(raw.substring(i + 1, i + 5), 16));
+              out.append((char) Integer.parseInt(json.substring(i + 1, i + 5), 16));
               i += 4;
             } catch (NumberFormatException e) {
               out.append(n);
