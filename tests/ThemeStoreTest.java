@@ -175,14 +175,28 @@ public final class ThemeStoreTest {
         ThemeStoreRepository.hookStatus(switchOnNoLog).state == CheckResult.State.UNKNOWN,
         "switch on without hook log is UNKNOWN");
 
+    ThemeStoreRepository.Status sysOnlyNoAppLog =
+        ThemeStoreRepository.parse(
+            "@@props\n[persist.ember.themestore.local]: [1]\n"
+                + "@@log\n01-01 00:00:00 I VectorContext: ThemeStore: ready in system (2 hooks: createSessionInternal, createInstallingSession)\n"
+                + String.format(vectorTemplate, "enabled", "enabled", tsScope));
+    check(sysOnlyNoAppLog.systemHookReadyLogged(), "system hook ready detected");
+    check(!sysOnlyNoAppLog.appHookReadyLogged(), "system log alone must not mark app hook ready");
+    check(
+        ThemeStoreRepository.hookStatus(sysOnlyNoAppLog).state == CheckResult.State.UNKNOWN,
+        "system log alone does not make Theme Store app hook status MET");
+
     ThemeStoreRepository.Status ready =
         ThemeStoreRepository.parse(
             "@@props\n[persist.ember.themestore.local]: [1]\n"
-                + "@@log\n01-01 00:00:00 I VectorContext: ThemeStore: ready (1 hooks: keyCheck(l); dex 1/14)\n"
+                + "@@log\n01-01 00:00:00 I VectorContext: ThemeStore: ready in system (2 hooks: createSessionInternal, createInstallingSession)\n"
+                + "01-01 00:01:00 I VectorContext: ThemeStore: ready (1 hooks: keyCheck(l); dex 1/14)\n"
                 + String.format(vectorTemplate, "enabled", "enabled", tsScope));
+    check(ready.appHookReadyLogged() && ready.systemHookReadyLogged(), "both app and system ready");
     check(
         ThemeStoreRepository.hookStatus(ready).state == CheckResult.State.MET,
         "ready log makes status MET");
+    check(ready.lastAppHookLine().startsWith("ThemeStore: ready ("), "lastAppHookLine extracted");
     check(ready.lastHookLine.startsWith("ThemeStore: ready"), "lastHookLine extracted");
 
     ThemeStoreRepository.Status vectorErr =

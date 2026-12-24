@@ -131,16 +131,28 @@ public final class ThemeStoreFeature implements Feature {
     };
     for (Object[] r : rows) {
       String key = (String) r[1];
+      String label = (String) r[2];
+      boolean needsSystemReboot =
+          ThemeStoreSettings.NO_UPDATE.equals(key) && !s.systemHookReadyLogged();
       out.add(
           new DashboardControl(
-                  (String) r[2],
+                  label,
                   (String) r[3],
-                  "Saved setting; loads when Theme Store starts",
+                  needsSystemReboot && s.on(key)
+                      ? "In-app active on launch; soft reboot to load system install guard"
+                      : "Saved setting; loads when Theme Store starts",
                   s.on(key),
                   "themestore",
-                  "Saves the switch and stops Theme Store so the hook loads on next launch.",
+                  needsSystemReboot
+                      ? "Saves the switch and stops Theme Store so in-app checks stop on next"
+                          + " launch. Soft reboot once to activate system_server install blocking."
+                      : "Saves the switch and stops Theme Store so the hook loads on next launch.",
                   "Turns the switch off immediately (no restart needed).",
-                  on -> repo.set(key, on ? 1 : 0))
+                  on -> {
+                    String res = repo.set(key, on ? 1 : 0);
+                    if (on && needsSystemReboot) h.softRebootPending(label);
+                    return res;
+                  })
               .fixes((Fix) r[0]));
     }
     return out;
@@ -292,6 +304,15 @@ public final class ThemeStoreFeature implements Feature {
             : hooks.state == CheckResult.State.MISSING ? "Not ready" : "Unknown");
     Views.caption(card, hooks.detail);
 
+    if (s.on(ThemeStoreSettings.NO_UPDATE) || s.systemHookReadyLogged()) {
+      boolean sysReady = s.systemHookReadyLogged();
+      Views.statusRow(
+          card,
+          "System install guard",
+          sysReady ? Boolean.TRUE : Boolean.FALSE,
+          sysReady ? "Loaded in system_server" : "Needs soft reboot");
+    }
+
     if (appOn && (s.vectorNeedsSetup() || hooks.state != CheckResult.State.MET)) {
       Views.button(
           Views.actions(card),
@@ -345,6 +366,11 @@ public final class ThemeStoreFeature implements Feature {
                         () -> repo.set(key, on ? 0 : 1),
                         msg -> {
                           h.message(msg);
+                          if (!on
+                              && ThemeStoreSettings.NO_UPDATE.equals(key)
+                              && !s.systemHookReadyLogged()) {
+                            h.softRebootPending(label);
+                          }
                           refresh.run();
                         }));
     if (on) Views.button(Views.actions(card), "Turn off…", apply);

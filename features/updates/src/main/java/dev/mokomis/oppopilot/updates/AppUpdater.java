@@ -42,7 +42,7 @@ public final class AppUpdater {
 
   /** GETs and parses the latest release. Network; call off the UI thread. */
   public static AppUpdate.Release fetchLatest() throws Exception {
-    byte[] body = httpGet(AppUpdate.LATEST_API, "application/vnd.github+json");
+    byte[] body = httpGet(AppUpdate.LATEST_API, "application/vnd.github+json", false);
     return AppUpdate.parse(new String(body, java.nio.charset.StandardCharsets.UTF_8));
   }
 
@@ -104,18 +104,20 @@ public final class AppUpdater {
    */
   public static String downloadAndInstall(Context c, RootExecutor root, AppUpdate.Release r) throws Exception {
     if (!AppUpdate.isGithubDownload(r.apkUrl)) throw new IOException("Update URL isn't a GitHub asset.");
+    if (r.shaUrl == null || !AppUpdate.isGithubDownload(r.shaUrl))
+      throw new IOException("Release has no verified GitHub SHA-256 checksum — refused.");
     if (!AppUpdate.isNewer(installedVersion(c), r.versionName))
       throw new IOException("Already on " + installedVersion(c) + ".");
 
-    byte[] apk = httpGet(r.apkUrl, null);
+    byte[] apk = httpGet(r.apkUrl, null, true);
 
-    if (r.shaUrl != null) {
-      String published =
-          new String(httpGet(r.shaUrl, null), java.nio.charset.StandardCharsets.UTF_8)
-              .trim().split("\\s+")[0].toLowerCase(java.util.Locale.ROOT);
-      if (!published.isEmpty() && !published.equals(sha256(apk)))
-        throw new IOException("Checksum mismatch — download rejected.");
-    }
+    String published =
+        AppUpdate.parseSha256(
+            new String(httpGet(r.shaUrl, null, true), java.nio.charset.StandardCharsets.UTF_8));
+    if (published == null)
+      throw new IOException("Invalid SHA-256 checksum file — download rejected.");
+    if (!published.equals(sha256(apk)))
+      throw new IOException("Checksum mismatch — download rejected.");
 
     File file = new File(c.getCacheDir(), "ember-update.apk");
     try (FileOutputStream out = new FileOutputStream(file)) {
@@ -128,12 +130,18 @@ public final class AppUpdater {
       String out =
           root.run(
               Shell.guard()
-                  + "cp " + Shell.quote(file.getAbsolutePath()) + " " + tmp
+                  + "trap '' PIPE\n"
+                  + "TMP=" + tmp + "\n"
+                  + "trap 'rm -f \"$TMP\" 2>/dev/null || true' EXIT\n"
+                  + "cp " + Shell.quote(file.getAbsolutePath()) + " \"$TMP\""
                   + " || fail 'Could not stage the update.'\n"
-                  + "chmod 644 " + tmp + "\n"
-                  + "R=$(pm install -r " + tmp + " 2>&1)\n"
-                  + "rm -f " + tmp + "\n"
-                  + "case \"$R\" in *Success*) echo ok ;; *) fail \"Install failed: $R\" ;; esac\n",
+                  + "chmod 644 \"$TMP\"\n"
+                  + "R=$(pm install -r \"$TMP\" 2>&1) || true\n"
+                  + "rm -f \"$TMP\" 2>/dev/null || true\n"
+                  + "case \"$R\" in *Success*)"
+                  + " setsid sh -c 'sleep 1; am start -n dev.mokomis.oppopilot/.MainActivity"
+                  + " </dev/null >/dev/null 2>&1' </dev/null >/dev/null 2>&1 & echo ok ;;"
+                  + " *) fail \"Install failed: $R\" ;; esac\n",
               120);
       return out.contains("ok") ? "Updated to " + r.versionName + ". Ember will reopen." : out;
     } finally {
@@ -161,12 +169,13 @@ public final class AppUpdater {
     return sigs == null || sigs.length == 0 ? null : sha256(sigs[0].toByteArray());
   }
 
-  // ---- HTTPS GET: GitHub only, manual redirect follow, size-capped ----
+  // ---- HTTPS GET: GitHub only (including every redirect hop), size-capped ----
 
-  static byte[] httpGet(String url, String accept) throws Exception {
+  static byte[] httpGet(String url, String accept, boolean assetOnly) throws Exception {
     int redirects = 0;
     while (true) {
-      if (!url.startsWith("https://")) throw new IOException("Refusing non-HTTPS URL.");
+      if (!AppUpdate.isAllowedUpdateUrl(url, assetOnly))
+        throw new IOException("Refusing non-GitHub URL.");
       HttpsURLConnection conn = (HttpsURLConnection) new URL(url).openConnection();
       conn.setInstanceFollowRedirects(false);
       conn.setConnectTimeout(30000);

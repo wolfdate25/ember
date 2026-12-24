@@ -23,17 +23,35 @@ public final class Firmware {
   public static final String SUPPORTED_TEXT = "ColorOS 17 on Android 17";
 
   /**
-   * The exact firmware build and kernel this release was made and tested on. Every fix runs on any
-   * ColorOS 17 build; the custom Wi-Fi driver is derived per build from the tablet's own driver
-   * (see WifiDriverPatch) and skipped if its shape has changed. Other builds are otherwise untested.
+   * Tested firmware builds and kernels. Every fix runs on any ColorOS 17 build; the custom Wi-Fi
+   * driver is derived per build from the tablet's own driver (see WifiDriverPatch) and skipped if
+   * its shape has changed. Other builds are otherwise untested.
    */
   public static final String TESTED_BUILD = "OPD2515_17.0.0.103(CN01)";
 
   public static final String TESTED_KERNEL = "6.12.69-android16-6-g242e1a07f878-ab15865446-4k";
 
-  /** Whether the running build ({@code ro.build.display.id}) and kernel release match exactly. */
+  private static final String[][] TESTED_BUILDS = {
+    {TESTED_BUILD, TESTED_KERNEL},
+    {"OPD2515_17.0.1.201(CN01)", "6.12.69-android16-6-g5fd39602326e-ab16372235-4k"},
+  };
+
+  /** Comma-separated display IDs of tested builds. */
+  public static String testedBuildsText() {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < TESTED_BUILDS.length; i++) {
+      if (i > 0) sb.append(", ");
+      sb.append(TESTED_BUILDS[i][0]);
+    }
+    return sb.toString();
+  }
+
+  /** Whether the running build ({@code ro.build.display.id}) and kernel match a tested pair. */
   public static boolean testedBuild(String build, String kernel) {
-    return TESTED_BUILD.equals(build) && TESTED_KERNEL.equals(kernel);
+    for (String[] pair : TESTED_BUILDS) {
+      if (pair[0].equals(build) && pair[1].equals(kernel)) return true;
+    }
+    return false;
   }
 
   /** ColorOS major version from {@code ro.build.version.oplusrom} ("V17.0.0" → 17), or -1. */

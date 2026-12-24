@@ -79,6 +79,7 @@ final class AppsFeature implements Feature {
     final Switch customizedOnly;
     final AppAdapter adapter = new AppAdapter();
     final List<AppEntry> apps = new ArrayList<>(), shown = new ArrayList<>();
+    boolean stylusUnavailable;
 
     Page(Context c, FeatureHost h) {
       context = c;
@@ -218,10 +219,13 @@ final class AppsFeature implements Feature {
                         info.loadIcon(pm)));
             found.sort(Comparator.comparing(a -> a.label.toLowerCase(Locale.ROOT)));
             audio.load();
+            boolean stylusFailed = false;
             try {
               stylus.load();
             } catch (Throwable ignored) {
+              stylusFailed = true;
             }
+            stylusUnavailable = stylusFailed;
             Map<String, Integer> modes = display.read();
             for (AppEntry entry : found) {
               entry.audio = audio.eligibility(entry.pkg);
@@ -252,7 +256,8 @@ final class AppsFeature implements Feature {
               + " apps · "
               + customized
               + " customized"
-              + (shown.size() != apps.size() ? " · " + shown.size() + " shown" : ""));
+              + (shown.size() != apps.size() ? " · " + shown.size() + " shown" : "")
+              + (stylusUnavailable ? " · stylus config unavailable" : ""));
       adapter.notifyDataSetChanged();
     }
 
@@ -354,6 +359,34 @@ final class AppsFeature implements Feature {
                   }));
     }
 
+    private static final class RowHolder {
+      final boolean wide;
+      final ImageView icon;
+      final TextView name, pkg, rate, stylusState, audioState;
+      final Switch stylusToggle, audioToggle;
+
+      RowHolder(
+          boolean wide,
+          ImageView icon,
+          TextView name,
+          TextView pkg,
+          TextView rate,
+          Switch stylusToggle,
+          TextView stylusState,
+          Switch audioToggle,
+          TextView audioState) {
+        this.wide = wide;
+        this.icon = icon;
+        this.name = name;
+        this.pkg = pkg;
+        this.rate = rate;
+        this.stylusToggle = stylusToggle;
+        this.stylusState = stylusState;
+        this.audioToggle = audioToggle;
+        this.audioState = audioState;
+      }
+    }
+
     final class AppAdapter extends BaseAdapter {
       public int getCount() {
         return shown.size();
@@ -371,116 +404,134 @@ final class AppsFeature implements Feature {
         Context c = context;
         AppEntry app = shown.get(n);
         boolean wide = Views.wide(c);
-        LinearLayout row = new LinearLayout(c);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Views.dp(c, 12), Views.dp(c, 10), Views.dp(c, 12), Views.dp(c, 10));
-        ImageView icon = new ImageView(c);
-        icon.setImageDrawable(app.icon);
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(icon, new LinearLayout.LayoutParams(Views.dp(c, 40), Views.dp(c, 40)));
-        LinearLayout label = new LinearLayout(c);
-        label.setOrientation(LinearLayout.VERTICAL);
-        label.setPadding(Views.dp(c, 10), 0, Views.dp(c, 6), 0);
-        TextView name = new TextView(c);
-        name.setText(app.label);
-        name.setTextSize(Views.BODY + 1);
-        name.setTypeface(Views.medium());
-        name.setTextColor(c.getColor(color.op_text));
-        name.setSingleLine(true);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        label.addView(name);
-        TextView pkg = new TextView(c);
-        pkg.setText(app.pkg);
-        pkg.setTextSize(12);
-        pkg.setTextColor(c.getColor(color.op_text_muted));
-        pkg.setSingleLine(true);
-        pkg.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        label.addView(pkg);
-        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout row;
+        RowHolder h;
+        if (old instanceof LinearLayout
+            && old.getTag() instanceof RowHolder
+            && ((RowHolder) old.getTag()).wide == wide) {
+          row = (LinearLayout) old;
+          h = (RowHolder) old.getTag();
+        } else {
+          row = new LinearLayout(c);
+          row.setGravity(Gravity.CENTER_VERTICAL);
+          row.setPadding(Views.dp(c, 12), Views.dp(c, 10), Views.dp(c, 12), Views.dp(c, 10));
+          ImageView icon = new ImageView(c);
+          icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+          row.addView(icon, new LinearLayout.LayoutParams(Views.dp(c, 40), Views.dp(c, 40)));
+          LinearLayout label = new LinearLayout(c);
+          label.setOrientation(LinearLayout.VERTICAL);
+          label.setPadding(Views.dp(c, 10), 0, Views.dp(c, 6), 0);
+          TextView name = new TextView(c);
+          name.setTextSize(Views.BODY + 1);
+          name.setTypeface(Views.medium());
+          name.setTextColor(c.getColor(color.op_text));
+          name.setSingleLine(true);
+          name.setEllipsize(TextUtils.TruncateAt.END);
+          label.addView(name);
+          TextView pkg = new TextView(c);
+          pkg.setTextSize(12);
+          pkg.setTextColor(c.getColor(color.op_text_muted));
+          pkg.setSingleLine(true);
+          pkg.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+          label.addView(pkg);
+          row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView rate = new TextView(c);
-        rate.setText(rate(app.mode));
-        rate.setTextSize(Views.CAPTION + 1);
-        rate.setTypeface(Views.medium());
-        rate.setGravity(Gravity.CENTER_VERTICAL);
+          TextView rate = new TextView(c);
+          rate.setTextSize(Views.CAPTION + 1);
+          rate.setTypeface(Views.medium());
+          rate.setGravity(Gravity.CENTER_VERTICAL);
+          rate.setPadding(Views.dp(c, 10), 0, Views.dp(c, 6), 0);
+          rate.setCompoundDrawablesRelativeWithIntrinsicBounds(
+              0, 0, dev.mokomis.oppopilot.core.R.drawable.op_ic_expand_more, 0);
+          row.addView(rate, new LinearLayout.LayoutParams(Views.dp(c, 104), Views.dp(c, 40)));
+
+          LinearLayout stylusBox = new LinearLayout(c);
+          stylusBox.setOrientation(LinearLayout.VERTICAL);
+          stylusBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+          Switch stylusToggle = new Switch(c);
+          Views.tint(stylusToggle);
+          stylusBox.addView(stylusToggle);
+          TextView stylusState = new TextView(c);
+          stylusState.setTextSize(12);
+          stylusState.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+          stylusBox.addView(stylusState);
+          LinearLayout.LayoutParams sp =
+              new LinearLayout.LayoutParams(wide ? Views.dp(c, 76) : -2, -2);
+          sp.setMargins(Views.dp(c, 6), 0, 0, 0);
+          row.addView(stylusBox, sp);
+
+          LinearLayout audioBox = new LinearLayout(c);
+          audioBox.setOrientation(LinearLayout.VERTICAL);
+          audioBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+          Switch toggle = new Switch(c);
+          Views.tint(toggle);
+          audioBox.addView(toggle);
+          TextView state = new TextView(c);
+          state.setTextSize(12);
+          state.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+          audioBox.addView(state);
+          LinearLayout.LayoutParams ap =
+              new LinearLayout.LayoutParams(wide ? Views.dp(c, 84) : -2, -2);
+          ap.setMargins(Views.dp(c, 6), 0, 0, 0);
+          row.addView(audioBox, ap);
+
+          h = new RowHolder(wide, icon, name, pkg, rate, stylusToggle, stylusState, toggle, state);
+          row.setTag(h);
+        }
+
+        h.icon.setImageDrawable(app.icon);
+        h.name.setText(app.label);
+        h.pkg.setText(app.pkg);
+
         boolean custom = app.mode != 0;
-        rate.setTextColor(
-            c.getColor(custom ? color.op_on_primary_container : color.op_text_secondary));
-        rate.setBackground(
+        int rateTextColor =
+            c.getColor(custom ? color.op_on_primary_container : color.op_text_secondary);
+        h.rate.setText(rate(app.mode));
+        h.rate.setTextColor(rateTextColor);
+        h.rate.setBackground(
             Views.rounded(
                 c, c.getColor(custom ? color.op_primary_container : color.op_surface_high), 12));
-        rate.setPadding(Views.dp(c, 10), 0, Views.dp(c, 6), 0);
-        rate.setCompoundDrawablesRelativeWithIntrinsicBounds(
-            0, 0, dev.mokomis.oppopilot.core.R.drawable.op_ic_expand_more, 0);
-        rate.setCompoundDrawableTintList(ColorStateList.valueOf(rate.getCurrentTextColor()));
-        rate.setContentDescription(app.label + " refresh rate: " + rate(app.mode) + ". Change");
-        rate.setOnClickListener(v -> refreshDialog(app));
-        row.addView(rate, new LinearLayout.LayoutParams(Views.dp(c, 104), Views.dp(c, 40)));
+        h.rate.setCompoundDrawableTintList(ColorStateList.valueOf(rateTextColor));
+        h.rate.setContentDescription(app.label + " refresh rate: " + rate(app.mode) + ". Change");
+        h.rate.setOnClickListener(v -> refreshDialog(app));
 
-        LinearLayout stylusBox = new LinearLayout(c);
-        stylusBox.setOrientation(LinearLayout.VERTICAL);
-        stylusBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        Switch stylusToggle = new Switch(c);
         boolean stylusEnabled = app.stylus == 2;
-        stylusToggle.setChecked(stylusEnabled);
-        stylusToggle.setEnabled(app.stylus >= 0);
-        Views.tint(stylusToggle);
-        stylusToggle.setContentDescription(
+        h.stylusToggle.setChecked(stylusEnabled);
+        h.stylusToggle.setEnabled(app.stylus >= 0);
+        h.stylusToggle.setContentDescription(
             app.label + " low-latency stylus: " + stylusLabel(app.stylus));
-        stylusToggle.setOnClickListener(
+        h.stylusToggle.setOnClickListener(
             v -> {
-              stylusToggle.setChecked(stylusEnabled);
+              h.stylusToggle.setChecked(stylusEnabled);
               setStylus(app, !stylusEnabled);
             });
-        stylusBox.addView(stylusToggle);
-        TextView stylusState = new TextView(c);
-        stylusState.setText((wide ? "" : "Pen: ") + stylusLabel(app.stylus));
-        stylusState.setTextSize(12);
-        stylusState.setTextColor(
+        h.stylusState.setText((wide ? "" : "Pen: ") + stylusLabel(app.stylus));
+        h.stylusState.setTextColor(
             c.getColor(
                 app.stylus < 0
                     ? color.op_text_muted
                     : app.stylus == 1
                         ? color.op_warning
                         : stylusEnabled ? color.op_success : color.op_text_muted));
-        stylusState.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        stylusBox.addView(stylusState);
-        LinearLayout.LayoutParams sp =
-            new LinearLayout.LayoutParams(wide ? Views.dp(c, 76) : -2, -2);
-        sp.setMargins(Views.dp(c, 6), 0, 0, 0);
-        row.addView(stylusBox, sp);
 
-        LinearLayout audioBox = new LinearLayout(c);
-        audioBox.setOrientation(LinearLayout.VERTICAL);
-        audioBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        Switch toggle = new Switch(c);
         boolean enabled = app.audio == 2;
-        toggle.setChecked(enabled);
-        toggle.setEnabled(app.audio >= 0);
-        Views.tint(toggle);
-        toggle.setContentDescription(app.label + " low-latency audio: " + eligibility(app.audio));
-        toggle.setOnClickListener(
+        h.audioToggle.setChecked(enabled);
+        h.audioToggle.setEnabled(app.audio >= 0);
+        h.audioToggle.setContentDescription(
+            app.label + " low-latency audio: " + eligibility(app.audio));
+        h.audioToggle.setOnClickListener(
             v -> {
-              toggle.setChecked(enabled);
+              h.audioToggle.setChecked(enabled);
               setAudio(app, !enabled);
             });
-        audioBox.addView(toggle);
-        TextView state = new TextView(c);
-        state.setText((wide ? "" : "Audio: ") + eligibility(app.audio));
-        state.setTextSize(12);
-        state.setTextColor(
+        h.audioState.setText((wide ? "" : "Audio: ") + eligibility(app.audio));
+        h.audioState.setTextColor(
             c.getColor(
                 app.audio < 0
                     ? color.op_text_muted
                     : app.audio == 1
                         ? color.op_warning
                         : enabled ? color.op_success : color.op_text_muted));
-        state.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        audioBox.addView(state);
-        LinearLayout.LayoutParams ap =
-            new LinearLayout.LayoutParams(wide ? Views.dp(c, 84) : -2, -2);
-        ap.setMargins(Views.dp(c, 6), 0, 0, 0);
-        row.addView(audioBox, ap);
         return row;
       }
     }

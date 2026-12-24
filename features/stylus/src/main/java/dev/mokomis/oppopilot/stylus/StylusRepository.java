@@ -49,6 +49,7 @@ public final class StylusRepository {
   private final RootExecutor root;
   private String currentXml;
   private String currentHash;
+  private Set<String> cachedManaged = Collections.emptySet();
   private final Map<String, Boolean> propFlags = new HashMap<>();
   private boolean loaded;
 
@@ -88,7 +89,7 @@ public final class StylusRepository {
     }
     currentXml = new String(Base64.getMimeDecoder().decode(lines[0].trim()), StandardCharsets.UTF_8);
     currentHash = hash(currentXml);
-    new TouchScenePolicy(currentXml);
+    cachedManaged = new LinkedHashSet<>(new TouchScenePolicy(currentXml).managedPackages());
 
     propFlags.clear();
     for (int i = 1; i < lines.length; i++) {
@@ -110,21 +111,17 @@ public final class StylusRepository {
    */
   public int status(String pkg) {
     if (!loaded || currentXml == null || TouchScenePolicy.STOCK_NOTE_PACKAGE.equals(pkg)) return -1;
-    try {
-      boolean inXml = new TouchScenePolicy(currentXml).hasManaged(pkg);
-      boolean inProp =
-          Boolean.TRUE.equals(propFlags.get(StylusSettings.packagePropertyFor(pkg)));
-      if (inXml && inProp) return 2;
-      if (inXml || inProp) return 1;
-      return 0;
-    } catch (Exception ignored) {
-      return -1;
-    }
+    boolean inXml = cachedManaged.contains(pkg);
+    boolean inProp =
+        Boolean.TRUE.equals(propFlags.get(StylusSettings.packagePropertyFor(pkg)));
+    if (inXml && inProp) return 2;
+    if (inXml || inProp) return 1;
+    return 0;
   }
 
   public Set<String> managedPackages() throws IOException {
     if (!loaded || currentXml == null) return Collections.emptySet();
-    return new TouchScenePolicy(currentXml).managedPackages();
+    return Collections.unmodifiableSet(cachedManaged);
   }
 
   /**
@@ -194,6 +191,7 @@ public final class StylusRepository {
     root.run(script);
     currentXml = nextXml;
     currentHash = nextHash;
+    cachedManaged = new LinkedHashSet<>(new TouchScenePolicy(nextXml).managedPackages());
     propFlags.put(key, enabled);
   }
 
@@ -224,6 +222,7 @@ public final class StylusRepository {
             + "echo ok\n";
     root.run(script);
     loaded = false;
+    cachedManaged = Collections.emptySet();
     propFlags.clear();
     load();
   }

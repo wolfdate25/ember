@@ -97,10 +97,8 @@ final class SetupChecklist {
             "Every fix runs on ColorOS 17. Only the custom Wi-Fi driver is tied to one build: its"
                 + " patch is matched to that build's driver. On another build Ember works out the"
                 + " patch from your own driver, and skips it if the driver's shape has changed.",
-            "This release was made on "
-                + Firmware.TESTED_BUILD
-                + " with kernel "
-                + Firmware.TESTED_KERNEL
+            "Tested builds: "
+                + Firmware.testedBuildsText()
                 + ".\n"
                 + "On another ColorOS 17 build everything else still runs; only the Wi-Fi driver is"
                 + " unverified. This item is informational, so you can proceed.",
@@ -120,10 +118,10 @@ final class SetupChecklist {
             false,
             "Kernel-level root manager",
             "Ember needs root from a KernelSU-based manager: KernelSU, KernelSU Next, SukiSU Ultra,"
-                + " SukiSU Nova, BakaSU, YukiSU or FinaSU. No bootloader unlock is required — this"
-                + " tablet uses temporary (jailbreak) root.",
-            "If you don't have one, install a KernelSU-based manager and get temporary root with"
-                + " Shark-en (tap Download Shark-en).\n"
+                + " SukiSU Nova, BakaSU, YukiSU or FinaSU. Works with both permanent (patched"
+                + " init_boot) and temporary (Shark-en) KernelSU root.",
+            "If you don't have one, install a KernelSU-based manager and obtain permanent or"
+                + " temporary root (e.g. Shark-en for temporary root).\n"
                 + "Then grant Ember root in the next step. The list checks again by itself.",
             "Download Shark-en",
             "https://github.com/kpgc10kai/Shark-en",

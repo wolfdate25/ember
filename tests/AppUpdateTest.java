@@ -26,11 +26,26 @@ public final class AppUpdateTest {
         AppUpdate.LATEST_API.equals("https://api.github.com/repos/wolfdate25/ember/releases/latest"),
         "latest api matches fork repo");
 
-    // Asset-URL allowlist: only GitHub hosts.
+    // Asset-URL allowlist: only GitHub hosts (and strict on redirects).
     check(AppUpdate.isGithubDownload("https://github.com/wolfdate25/ember/releases/download/v1.2.8/Ember-1.2.8.apk"), "github.com ok");
     check(AppUpdate.isGithubDownload("https://objects.githubusercontent.com/x/y"), "objects host ok");
     check(!AppUpdate.isGithubDownload("https://evil.example.com/Ember-9.9.9.apk"), "foreign host rejected");
+    check(!AppUpdate.isGithubDownload("https://github.com.evil.example.com/x.apk"), "lookalike host rejected");
     check(!AppUpdate.isGithubDownload("http://github.com/x.apk"), "non-https rejected");
+    check(!AppUpdate.isGithubDownload(null), "null url rejected");
+    check(AppUpdate.isAllowedUpdateUrl(AppUpdate.LATEST_API, false), "api host ok for metadata");
+    check(!AppUpdate.isAllowedUpdateUrl(AppUpdate.LATEST_API, true), "api host rejected for asset download");
+    check(!AppUpdate.isAllowedUpdateUrl("https://evil.example.com/redirect", false), "foreign redirect rejected");
+
+    // SHA-256 parsing: must be an exact 64-hex digest, never silently empty.
+    String validHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    check(validHex.equals(AppUpdate.parseSha256(validHex + "  Ember-1.4.2.apk\n")), "sha256sum line parsed");
+    check(validHex.equals(AppUpdate.parseSha256(validHex.toUpperCase(java.util.Locale.ROOT))), "uppercase sha256 normalized");
+    check(AppUpdate.parseSha256("") == null, "empty sha rejected");
+    check(AppUpdate.parseSha256("   \n") == null, "blank sha rejected");
+    check(AppUpdate.parseSha256("not-a-hash") == null, "malformed sha rejected");
+    check(AppUpdate.parseSha256(validHex.substring(0, 63)) == null, "short sha rejected");
+    check(AppUpdate.parseSha256(null) == null, "null sha rejected");
 
     // Parse a realistic (trimmed) GitHub releases/latest payload.
     String json =

@@ -55,9 +55,26 @@ public final class AppUpdate {
 
   /** Only accept asset URLs served from GitHub, so a crafted JSON can't point the installer elsewhere. */
   public static boolean isGithubDownload(String url) {
+    if (url == null) return false;
     return url.startsWith("https://github.com/")
         || url.startsWith("https://objects.githubusercontent.com/")
         || url.startsWith("https://release-assets.githubusercontent.com/");
+  }
+
+  /** Host allowlist checked on every request and redirect hop. */
+  public static boolean isAllowedUpdateUrl(String url, boolean assetOnly) {
+    if (url == null) return false;
+    if (assetOnly) return isGithubDownload(url);
+    return url.startsWith("https://api.github.com/") || isGithubDownload(url);
+  }
+
+  /** Extracts a validated 64-hex SHA-256 digest from a {@code .sha256} file body, or null. */
+  public static String parseSha256(String text) {
+    if (text == null) return null;
+    String trimmed = text.trim();
+    if (trimmed.isEmpty()) return null;
+    String token = trimmed.split("\\s+")[0].toLowerCase(java.util.Locale.ROOT);
+    return token.matches("[0-9a-f]{64}") ? token : null;
   }
 
   /** Release notes (JSON "body"), decoded best-effort; empty when absent. */

@@ -72,6 +72,7 @@ final class RecoveryFeature implements Feature {
                                 + "for f in /data/adb/oppopilot/wifi/pending"
                                 + " /data/adb/oppopilot/wifi/installing"
                                 + " /data/adb/oppopilot/wifi/legacy-boot.sh"
+                                + " /data/adb/oppopilot/fonts/boot-pending"
                                 + " /data/adb/oppopilot/controller/legacy-boot.sh"
                                 + " /data/adb/oppopilot/controller/original-config"
                                 + " /data/oplus/multimedia/opd2515-audio-manager/original.xml; do\n"
@@ -79,7 +80,9 @@ final class RecoveryFeature implements Feature {
                                 + "done\n"
                                 + "echo '\n"
                                 + "Root boot helpers (names only; not removed automatically):'\n"
-                                + "ls /data/adb/service.d\n"),
+                                + "ls /data/adb/service.d 2>/dev/null || true\n"
+                                + "if [ -d /data/adb/post-fs-data.d ]; then echo '\n"
+                                + "post-fs-data.d:'; ls /data/adb/post-fs-data.d 2>/dev/null || true; fi\n"),
                 result::setText));
     Views.caption(
         inspect,

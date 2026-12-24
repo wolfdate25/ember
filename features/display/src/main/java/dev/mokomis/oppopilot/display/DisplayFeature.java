@@ -61,9 +61,10 @@ public final class DisplayFeature implements Feature {
               + " coverage), patches copies of the stock font XMLs cleanly (preserving emoji,"
               + " Japanese, Chinese and serif fallbacks), and bind-mounts them over /system without"
               + " modifying any read-only partition. A single soft reboot applies it system-wide.",
-          "Leaves /system untouched (safe for Widevine L1 and OTA). A real reboot automatically"
-              + " returns to stock fonts, so a bad font cannot bootloop the tablet—use Re-apply"
-              + " saved font after re-rooting.");
+          "Leaves /system untouched (safe for Widevine L1 and OTA). Temporary root always returns"
+              + " to stock fonts after a cold reboot (use Re-apply saved font after re-rooting)."
+              + " Permanent root users can optionally enable cold-boot auto-apply once verified,"
+              + " protected by an automatic boot-failure tripwire.");
 
   public String id() {
     return "display";
@@ -314,6 +315,19 @@ public final class DisplayFeature implements Feature {
           st.mounted() ? Boolean.TRUE : null,
           st.savedName + " · " + FontInspector.scopeLabel(st.savedScope));
       if (!st.savedSummary.isEmpty()) Views.caption(box, st.savedSummary);
+      Views.statusRow(
+          box,
+          "Auto-apply on cold boot",
+          st.bootEnabled ? Boolean.TRUE : Boolean.FALSE,
+          st.bootEnabled ? "ON (permanent root)" : "OFF (stock on cold reboot)");
+    }
+    if (st.bootPending) {
+      Views.callout(
+          box,
+          Views.Tone.WARNING,
+          "Cold-boot verification marker present",
+          "A previous cold-boot font mount has not cleared its completion marker yet. If a boot"
+              + " fails, the next cold boot skips custom fonts automatically.");
     }
     if (st.lastStatus.startsWith("error:")) {
       Views.callout(box, Views.Tone.DANGER, "Last font operation failed", st.lastStatus);
@@ -392,8 +406,9 @@ public final class DisplayFeature implements Feature {
                     + " ("
                     + FontInspector.scopeLabel(pending.scope)
                     + ") over system fonts without modifying /system.\n\n"
-                    + "A soft reboot is required to load the new font. A real reboot always"
-                    + " restores stock fonts.",
+                    + "A soft reboot is required to load the new font. Test it before enabling"
+                    + " cold-boot auto-apply (permanent root). On temporary root, a cold reboot"
+                    + " always restores stock fonts.",
                 "Apply",
                 () ->
                     h.task(
@@ -423,6 +438,37 @@ public final class DisplayFeature implements Feature {
                     h.softRebootPending("System font");
                     reload.run();
                   }));
+    }
+
+    if (st.hasSavedFont) {
+      LinearLayout bootRow = Views.actions(box);
+      boolean enableBoot = !st.bootEnabled;
+      Views.button(
+          bootRow,
+          enableBoot ? "Enable cold-boot auto-apply…" : "Disable cold-boot auto-apply…",
+          () ->
+              h.confirm(
+                  enableBoot
+                      ? "Auto-apply font on cold boot?"
+                      : "Disable cold-boot font auto-apply?",
+                  enableBoot
+                      ? "Installs a post-fs-data.d helper for permanent KernelSU root so this"
+                          + " verified font persists across cold reboots. Guarded by a boot-failure"
+                          + " tripwire that auto-disables if a boot does not complete. Has no"
+                          + " effect on temporary root."
+                      : "Removes the post-fs-data.d helper. Future cold reboots will start with"
+                          + " stock fonts until you re-apply.",
+                  enableBoot ? "Enable" : "Disable",
+                  () ->
+                      h.task(
+                          enableBoot
+                              ? "Enabling cold-boot font auto-apply"
+                              : "Disabling cold-boot font auto-apply",
+                          () -> repo.setBootPersistence(enableBoot),
+                          msg -> {
+                            h.message(msg);
+                            reload.run();
+                          })));
     }
 
     if (st.mounted() || st.hasSavedFont) {

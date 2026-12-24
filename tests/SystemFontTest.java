@@ -141,24 +141,91 @@ public final class SystemFontTest {
             assets);
     syntax.read();
     syntax.reapplySaved();
+    syntax.setBootPersistence(true);
+    syntax.setBootPersistence(false);
     syntax.restore(true);
+
+    // 5b. Dry-run boot-loop tripwire in font.sh:
+    //     - fresh apply stays opt-in (no boot hook created)
+    //     - boot-enable installs post-fs-data.d + service.d hooks
+    //     - first `boot` writes boot-pending and mounts; a second `boot` while boot-pending
+    //       still exists (previous boot failed to finish) disables auto-apply and skips mounting.
+    File dryRoot = new File(tmpDir, "dry-boot");
+    File dryFontDir = new File(dryRoot, "fonts");
+    File dryPostFsDir = new File(dryRoot, "post-fs-data.d");
+    File drySvcDir = new File(dryRoot, "service.d");
+    dryFontDir.mkdirs();
+    File dryPostFs = new File(dryPostFsDir, "oppopilot_fonts.sh");
+    File drySvc = new File(drySvcDir, "oppopilot_fonts.sh");
+    dryPostFs.delete();
+    drySvc.delete();
+    dryPostFsDir.delete();
+    drySvcDir.delete();
+    new File(dryFontDir, "boot-enabled").delete();
+    new File(dryFontDir, "boot-pending").delete();
+    writeBytes(new File(dryFontDir, "custom.ttf"), "ttf".getBytes(StandardCharsets.US_ASCII));
+    writeBytes(
+        new File(dryFontDir, "mounts.list"),
+        (dryFontDir.getAbsolutePath().replace('\\', '/') + "/custom.ttf|/system/fonts/Roboto-Regular.ttf\n")
+            .getBytes(StandardCharsets.UTF_8));
+
+    String applyOut = runFontDry(dryFontDir, dryPostFs, drySvc, "apply");
+    if (!applyOut.contains("applied 1") || dryPostFs.exists() || new File(dryFontDir, "boot-enabled").exists()) {
+      throw new AssertionError("fresh apply must stay opt-in for cold boot: " + applyOut);
+    }
+
+    String enableOut = runFontDry(dryFontDir, dryPostFs, drySvc, "boot-enable");
+    if (!enableOut.contains("boot-enabled") || !dryPostFs.isFile() || !drySvc.isFile()) {
+      throw new AssertionError("boot-enable did not install hooks: " + enableOut);
+    }
+
+    String boot1 = runFontDry(dryFontDir, dryPostFs, drySvc, "boot");
+    if (!boot1.contains("boot-applied 1") || !new File(dryFontDir, "boot-pending").isFile()) {
+      throw new AssertionError("first boot must apply and write boot-pending: " + boot1);
+    }
+
+    String boot2 = runFontDry(dryFontDir, dryPostFs, drySvc, "boot");
+    if (!boot2.contains("skipped-bootloop-guard")
+        || new File(dryFontDir, "boot-enabled").exists()
+        || dryPostFs.exists()
+        || drySvc.exists()) {
+      throw new AssertionError("second boot with boot-pending must trip guard: " + boot2);
+    }
 
     // 6. Status parsing.
     SystemFontRepository.Status st =
         SystemFontRepository.parse(
             "@@mounts\n/system/fonts/Roboto-Regular.ttf\n/system/etc/font_fallback.xml\n"
                 + "@@saved\nyes\n"
+                + "@@boot\nyes\n"
+                + "@@pending\nyes\n"
                 + "@@meta\nname=PretendardVariable.ttf\nscope=all\nsummary=TTF · Variable (wght)\n"
                 + "@@status\nactive 7\n");
     if (!st.mounted()
         || st.activeMountCount != 2
         || !st.hasSavedFont
+        || !st.bootEnabled
+        || !st.bootPending
         || !"PretendardVariable.ttf".equals(st.savedName)
         || !FontInspector.SCOPE_ALL.equals(st.savedScope)) {
       throw new AssertionError("font status parse mismatch");
     }
 
-    System.out.println("PASS: font inspection, XML patching, shell syntax and status parsing");
+    System.out.println("PASS: font inspection, XML patching, shell syntax, boot guard and status parsing");
+  }
+
+  private static String runFontDry(File fontDir, File postFs, File svc, String arg) throws Exception {
+    ProcessBuilder pb =
+        new ProcessBuilder("sh", "features/display/src/main/assets/oppopilot/display/font.sh", arg);
+    pb.redirectErrorStream(true);
+    pb.environment().put("FONT_DRY", "1");
+    pb.environment().put("FONT_DIR", fontDir.getAbsolutePath().replace('\\', '/'));
+    pb.environment().put("FONT_POST_FS", postFs.getAbsolutePath().replace('\\', '/'));
+    pb.environment().put("FONT_SERVICE", svc.getAbsolutePath().replace('\\', '/'));
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    if (p.waitFor() != 0) throw new AssertionError("font.sh " + arg + " failed: " + out);
+    return out;
   }
 
   private static void expectIoError(File f, String label) {

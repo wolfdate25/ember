@@ -7,11 +7,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
- * Manages temporary-root-safe system font bind mounts on ColorOS 17 (OPD2515).
+ * Manages system font bind mounts on ColorOS 17 (OPD2515) for both temporary and permanent root.
  *
  * <p>Never modifies /system or /system_ext. Staged font and patched XML files live under
- * {@code /data/adb/oppopilot/fonts/} and are bind-mounted via {@code font.sh}; a cold reboot
- * always returns the device to stock fonts.
+ * {@code /data/adb/oppopilot/fonts/} and are bind-mounted via {@code font.sh}. On temporary root,
+ * a cold reboot always returns to stock fonts. On permanent root, optional cold-boot persistence
+ * installs a {@code post-fs-data.d} hook guarded by a {@code boot-pending} tripwire cleared once
+ * {@code sys.boot_completed=1}.
  */
 public final class SystemFontRepository {
   static final String DIR = "/data/adb/oppopilot/fonts";
@@ -47,6 +49,8 @@ public final class SystemFontRepository {
     public final String savedScope;
     public final String savedSummary;
     public final boolean hasSavedFont;
+    public final boolean bootEnabled;
+    public final boolean bootPending;
     public final String lastStatus;
 
     Status(
@@ -56,6 +60,8 @@ public final class SystemFontRepository {
         String savedScope,
         String savedSummary,
         boolean hasSavedFont,
+        boolean bootEnabled,
+        boolean bootPending,
         String lastStatus) {
       this.activeMountCount = activeMountCount;
       this.mountedTargets = mountedTargets;
@@ -63,6 +69,8 @@ public final class SystemFontRepository {
       this.savedScope = savedScope;
       this.savedSummary = savedSummary;
       this.hasSavedFont = hasSavedFont;
+      this.bootEnabled = bootEnabled;
+      this.bootPending = bootPending;
       this.lastStatus = lastStatus;
     }
 
@@ -93,6 +101,16 @@ public final class SystemFontRepository {
                 + "/custom.ttf ] && [ -f "
                 + DIR
                 + "/mounts.list ] && echo yes || echo no\n"
+                + "echo @@boot\n"
+                + "if [ -f "
+                + DIR
+                + "/boot-enabled ] || { [ -f /data/adb/post-fs-data.d/oppopilot_fonts.sh ] &&"
+                + " head -n 3 /data/adb/post-fs-data.d/oppopilot_fonts.sh | grep -qF '# Ember:"
+                + " system font'; }; then echo yes; else echo no; fi\n"
+                + "echo @@pending\n"
+                + "[ -f "
+                + DIR
+                + "/boot-pending ] && echo yes || echo no\n"
                 + "echo @@meta\n"
                 + "[ -f "
                 + DIR
@@ -111,6 +129,8 @@ public final class SystemFontRepository {
     Map<String, List<String>> s = sections(out);
     List<String> mounts = s.getOrDefault("mounts", Collections.emptyList());
     boolean saved = "yes".equals(first(s, "saved", "no"));
+    boolean bootEnabled = "yes".equals(first(s, "boot", "no"));
+    boolean bootPending = "yes".equals(first(s, "pending", "no"));
     String name = "", scope = FontInspector.SCOPE_ALL, summary = "";
     for (String line : s.getOrDefault("meta", Collections.emptyList())) {
       int eq = line.indexOf('=');
@@ -122,7 +142,8 @@ public final class SystemFontRepository {
       else if ("summary".equals(k)) summary = v;
     }
     String status = first(s, "status", "");
-    return new Status(mounts.size(), mounts, name, scope, summary, saved, status);
+    return new Status(
+        mounts.size(), mounts, name, scope, summary, saved, bootEnabled, bootPending, status);
   }
 
   /**
@@ -264,6 +285,44 @@ public final class SystemFontRepository {
             + "/font.sh apply\n",
         60);
     return "Saved font re-mounted. Soft reboot to apply.";
+  }
+
+  /** Enables or disables opt-in cold-boot auto-apply (permanent root; guarded by boot-pending). */
+  public String setBootPersistence(boolean enabled) throws Exception {
+    String scriptAsset = readAsset(ASSET);
+    String cmd = enabled ? "boot-enable" : "boot-disable";
+    String verify =
+        enabled
+            ? "[ -f "
+                + DIR
+                + "/boot-enabled ] && [ -f /data/adb/post-fs-data.d/oppopilot_fonts.sh ] && [ -f"
+                + " /data/adb/service.d/oppopilot_fonts.sh ] || fail 'Could not enable cold-boot"
+                + " auto-apply.'\n"
+            : "[ ! -f "
+                + DIR
+                + "/boot-enabled ] && [ ! -f /data/adb/post-fs-data.d/oppopilot_fonts.sh ] && ["
+                + " ! -f /data/adb/service.d/oppopilot_fonts.sh ] || fail 'Could not disable"
+                + " cold-boot auto-apply.'\n";
+    root.run(
+        Shell.guard()
+            + Shell.lock("font")
+            + "mkdir -p "
+            + DIR
+            + "\n"
+            + writeHereDoc(DIR + "/font.sh", scriptAsset)
+            + "chmod 700 "
+            + DIR
+            + "/font.sh\n"
+            + "sh "
+            + DIR
+            + "/font.sh "
+            + cmd
+            + "\n"
+            + verify,
+        60);
+    return enabled
+        ? "Cold-boot auto-apply enabled (for permanent root, with boot-loop protection)."
+        : "Cold-boot auto-apply disabled. Cold reboots will boot with stock fonts.";
   }
 
   /** Unmounts all font bind mounts (and optionally removes the saved font copy). */

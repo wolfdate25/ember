@@ -83,11 +83,29 @@ public final class ThemeStoreRepository {
           || Boolean.FALSE.equals(inVectorScope);
     }
 
-    public boolean hookReadyLogged() {
+    public boolean appHookReadyLogged() {
       for (int i = hookLines.size() - 1; i >= 0; i--) {
-        if (hookLines.get(i).contains("ThemeStore: ready")) return true;
+        if (hookLines.get(i).contains("ThemeStore: ready (")) return true;
       }
       return false;
+    }
+
+    public boolean systemHookReadyLogged() {
+      for (int i = hookLines.size() - 1; i >= 0; i--) {
+        if (hookLines.get(i).contains("ThemeStore: ready in system")) return true;
+      }
+      return false;
+    }
+
+    public String lastAppHookLine() {
+      for (int i = hookLines.size() - 1; i >= 0; i--) {
+        if (hookLines.get(i).contains("ThemeStore: ready (")) return hookLines.get(i);
+      }
+      return "";
+    }
+
+    public boolean hookReadyLogged() {
+      return appHookReadyLogged();
     }
   }
 
@@ -252,8 +270,8 @@ public final class ThemeStoreRepository {
       return CheckResult.missing("Theme Store (" + THEMESTORE + ") is disabled.");
     }
     if (s.emberModule == null) {
-      return s.hookReadyLogged()
-          ? CheckResult.met(s.lastHookLine)
+      return s.appHookReadyLogged()
+          ? CheckResult.met(s.lastAppHookLine())
           : CheckResult.unknown("Couldn't ask Vector, and the Theme Store hooks haven't logged.");
     }
     if (!"enabled".equals(s.emberModule)) {
@@ -266,8 +284,8 @@ public final class ThemeStoreRepository {
       return CheckResult.missing(
           "Add Theme Store (" + THEMESTORE + ") to Ember's scope in Vector.");
     }
-    if (s.hookReadyLogged()) {
-      return CheckResult.met(s.lastHookLine);
+    if (s.appHookReadyLogged()) {
+      return CheckResult.met(s.lastAppHookLine());
     }
     if (!s.anyOn()) {
       return CheckResult.met(

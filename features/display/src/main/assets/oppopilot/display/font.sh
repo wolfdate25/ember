@@ -2,17 +2,23 @@
 # Ember: system font bind-mount manager for ColorOS 17 (OPD2515).
 #
 # Mounts the user-chosen font file and Ember's patched font XMLs over /system and /system_ext
-# without touching any read-only partition. A cold reboot always returns to stock fonts.
+# without touching any read-only partition.
+# - Temporary root: cold reboots always return to stock fonts (use Re-apply saved font after re-root).
+# - Permanent root: optional cold-boot auto-apply (boot-enable) installs a post-fs-data.d hook
+#   guarded by a boot-pending tripwire cleared by service.d once sys.boot_completed=1.
 #
-# Usage: font.sh apply | restore | status
-# FONT_DIR / FONT_MOUNTS / FONT_DRY exist for JVM tests only.
+# Usage: font.sh apply | boot | boot-enable | boot-disable | restore | status
+# FONT_DIR / FONT_MOUNTS / FONT_POST_FS / FONT_SERVICE / FONT_DRY exist for JVM tests only.
 set -eu
 
 D=${FONT_DIR:-/data/adb/oppopilot/fonts}
 MOUNTS=${FONT_MOUNTS:-/proc/1/mounts}
 LIST=$D/mounts.list
 STATUS=$D/status
-POST_FS=/data/adb/post-fs-data.d/oppopilot_fonts.sh
+BOOT_FLAG=$D/boot-enabled
+BOOT_PENDING=$D/boot-pending
+POST_FS=${FONT_POST_FS:-/data/adb/post-fs-data.d/oppopilot_fonts.sh}
+SERVICE=${FONT_SERVICE:-/data/adb/service.d/oppopilot_fonts.sh}
 
 # Android apps (including Ember's su shell) run in an isolated per-app mount namespace.
 # Re-enter PID 1's global mount namespace so bind mounts are inherited by zygote on soft reboot.
@@ -45,6 +51,10 @@ is_mounted() {
   grep -q " $1 " "$MOUNTS" 2>/dev/null
 }
 
+is_ember_hook() {
+  [ -f "$1" ] && head -n 3 "$1" | grep -qF '# Ember: system font'
+}
+
 unmount_all() {
   for t in $ALL_TARGETS; do
     if [ -n "${FONT_DRY:-}" ]; then continue; fi
@@ -62,62 +72,139 @@ unmount_all() {
 }
 
 install_boot_hook() {
-  if [ -n "${FONT_DRY:-}" ] || [ ! -d /data/adb/post-fs-data.d ]; then return 0; fi
-  if [ -f "$POST_FS" ] && ! head -n 3 "$POST_FS" | grep -qF '# Ember: system font'; then
-    return 0
+  post_dir=$(dirname "$POST_FS")
+  svc_dir=$(dirname "$SERVICE")
+  if [ -z "${FONT_DRY:-}" ] && [ ! -d /data/adb ]; then
+    echo "KernelSU /data/adb directory missing" >&2
+    exit 1
   fi
-  cat > "$POST_FS.new" <<'EOF'
+  [ ! -L "$post_dir" ] && [ ! -L "$POST_FS" ] || { echo "Unsafe post-fs-data.d symlink" >&2; exit 1; }
+  [ ! -L "$svc_dir" ] && [ ! -L "$SERVICE" ] || { echo "Unsafe service.d symlink" >&2; exit 1; }
+  mkdir -p "$post_dir" "$svc_dir"
+  chmod 755 "$post_dir" "$svc_dir" 2>/dev/null || true
+  if [ ! -f "$POST_FS" ] || is_ember_hook "$POST_FS"; then
+    cat > "$POST_FS.new" <<'EOF'
 #!/system/bin/sh
 # Ember: system font
-[ -f /data/adb/oppopilot/fonts/font.sh ] && [ -f /data/adb/oppopilot/fonts/mounts.list ] || exit 0
-sh /data/adb/oppopilot/fonts/font.sh apply >/dev/null 2>&1 || true
+[ -f /data/adb/oppopilot/fonts/font.sh ] && [ -f /data/adb/oppopilot/fonts/boot-enabled ] || exit 0
+sh /data/adb/oppopilot/fonts/font.sh boot >/dev/null 2>&1 || true
 EOF
-  chmod 755 "$POST_FS.new"
-  mv -f "$POST_FS.new" "$POST_FS"
+    chmod 755 "$POST_FS.new"
+    mv -f "$POST_FS.new" "$POST_FS"
+  else
+    echo "Refusing to overwrite non-Ember $POST_FS" >&2
+    exit 1
+  fi
+  if [ ! -f "$SERVICE" ] || is_ember_hook "$SERVICE"; then
+    cat > "$SERVICE.new" <<'EOF'
+#!/system/bin/sh
+# Ember: system font
+P=/data/adb/oppopilot/fonts/boot-pending
+[ -f "$P" ] || exit 0
+i=0
+while [ "$i" -lt 120 ]; do
+  [ "$(getprop sys.boot_completed 2>/dev/null)" = 1 ] && break
+  sleep 2
+  i=$((i + 1))
+done
+if [ "$(getprop sys.boot_completed 2>/dev/null)" = 1 ]; then
+  sleep 10
+  rm -f "$P"
+fi
+EOF
+    chmod 755 "$SERVICE.new"
+    mv -f "$SERVICE.new" "$SERVICE"
+  else
+    echo "Refusing to overwrite non-Ember $SERVICE" >&2
+    exit 1
+  fi
 }
 
 remove_boot_hook() {
-  if [ -n "${FONT_DRY:-}" ]; then return 0; fi
-  if [ -f "$POST_FS" ] && head -n 3 "$POST_FS" | grep -qF '# Ember: system font'; then
-    rm -f "$POST_FS"
-  fi
+  if is_ember_hook "$POST_FS"; then rm -f "$POST_FS"; fi
+  if is_ember_hook "$SERVICE"; then rm -f "$SERVICE"; fi
+}
+
+mount_from_list() {
+  [ -d "$D" ] && [ ! -L "$D" ] || { echo "Font directory missing" >&2; exit 1; }
+  [ -f "$LIST" ] || { set_status off; echo "off"; return 1; }
+  unmount_all
+  count=0
+  while IFS='|' read -r src dst; do
+    [ -n "$src" ] && [ -n "$dst" ] || continue
+    case "$dst" in
+      /system/fonts/*|/system/etc/*|/system_ext/etc/*) ;;
+      *) set_status "error: disallowed target $dst"; exit 1 ;;
+    esac
+    case "$src" in
+      "$D"/*) ;;
+      *) set_status "error: disallowed source $src"; exit 1 ;;
+    esac
+    [ -f "$src" ] || { set_status "error: missing staged file $src"; exit 1; }
+    if [ -z "${FONT_DRY:-}" ] && [ ! -f "$dst" ]; then continue; fi
+    chmod 644 "$src"
+    if [ -z "${FONT_DRY:-}" ]; then
+      chown root:root "$src"
+      chcon u:object_r:system_file:s0 "$src"
+      mount --bind "$src" "$dst" || { unmount_all; set_status "error: bind mount failed for $dst"; exit 1; }
+      cmp -s "$src" "$dst" || { unmount_all; set_status "error: readback mismatch for $dst"; exit 1; }
+    fi
+    count=$((count + 1))
+  done < "$LIST"
+  [ "$count" -gt 0 ] || { set_status "error: no mounts applied"; exit 1; }
+  MOUNTED_COUNT=$count
+  return 0
 }
 
 cmd=${1:-status}
 case "$cmd" in
   apply)
-    [ -d "$D" ] && [ ! -L "$D" ] || { echo "Font directory missing" >&2; exit 1; }
-    [ -f "$LIST" ] || { set_status off; exit 0; }
-    unmount_all
-    count=0
-    while IFS='|' read -r src dst; do
-      [ -n "$src" ] && [ -n "$dst" ] || continue
-      case "$dst" in
-        /system/fonts/*|/system/etc/*|/system_ext/etc/*) ;;
-        *) set_status "error: disallowed target $dst"; exit 1 ;;
-      esac
-      case "$src" in
-        "$D"/*) ;;
-        *) set_status "error: disallowed source $src"; exit 1 ;;
-      esac
-      [ -f "$src" ] || { set_status "error: missing staged file $src"; exit 1; }
-      [ -f "$dst" ] || continue
-      chmod 644 "$src"
-      if [ -z "${FONT_DRY:-}" ]; then
-        chown root:root "$src"
-        chcon u:object_r:system_file:s0 "$src"
-        mount --bind "$src" "$dst" || { unmount_all; set_status "error: bind mount failed for $dst"; exit 1; }
-        cmp -s "$src" "$dst" || { unmount_all; set_status "error: readback mismatch for $dst"; exit 1; }
-      fi
-      count=$((count + 1))
-    done < "$LIST"
-    [ "$count" -gt 0 ] || { set_status "error: no mounts applied"; exit 1; }
+    rm -f "$BOOT_PENDING"
+    # Preserve existing opt-in boot hook on upgrade from earlier versions, otherwise stay opt-in.
+    if [ ! -f "$BOOT_FLAG" ] && is_ember_hook "$POST_FS"; then
+      touch "$BOOT_FLAG"
+    fi
+    mount_from_list || exit 0
+    if [ -f "$BOOT_FLAG" ]; then
+      install_boot_hook
+    else
+      remove_boot_hook
+    fi
+    set_status "active $MOUNTED_COUNT"
+    echo "applied $MOUNTED_COUNT"
+    ;;
+  boot)
+    [ -f "$BOOT_FLAG" ] && [ -f "$LIST" ] || exit 0
+    if [ -f "$BOOT_PENDING" ]; then
+      rm -f "$BOOT_FLAG"
+      remove_boot_hook
+      set_status "error: previous cold boot did not complete; auto-apply disabled for safety"
+      echo "skipped-bootloop-guard"
+      exit 0
+    fi
+    date +%s > "$BOOT_PENDING" 2>/dev/null || touch "$BOOT_PENDING"
+    if mount_from_list; then
+      set_status "active $MOUNTED_COUNT"
+      echo "boot-applied $MOUNTED_COUNT"
+    else
+      rm -f "$BOOT_PENDING"
+    fi
+    ;;
+  boot-enable)
+    [ -f "$D/custom.ttf" ] && [ -f "$LIST" ] || { echo "No saved font found." >&2; exit 1; }
+    rm -f "$BOOT_PENDING"
+    touch "$BOOT_FLAG"
     install_boot_hook
-    set_status "active $count"
-    echo "applied $count"
+    echo "boot-enabled"
+    ;;
+  boot-disable)
+    rm -f "$BOOT_FLAG" "$BOOT_PENDING"
+    remove_boot_hook
+    echo "boot-disabled"
     ;;
   restore)
     unmount_all
+    rm -f "$BOOT_FLAG" "$BOOT_PENDING"
     remove_boot_hook
     set_status off
     echo "restored"
