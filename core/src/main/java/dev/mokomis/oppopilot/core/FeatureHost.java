@@ -9,6 +9,14 @@ public interface FeatureHost {
 
   <T> void task(String label, Callable<T> work, Consumer<T> done);
 
+  /**
+   * Runs a read-only background refresh without blocking navigation with the modal shield. Falls
+   * back to {@link #task} for hosts that don't distinguish reads from writes.
+   */
+  default <T> void load(String label, Callable<T> work, Consumer<T> done) {
+    task(label, work, done);
+  }
+
   /** Confirms with a specific verb on the button, e.g. "Turn on" or "Uninstall". */
   void confirm(String title, String message, String action, Runnable run);
 

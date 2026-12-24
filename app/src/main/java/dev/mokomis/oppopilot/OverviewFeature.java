@@ -58,7 +58,7 @@ final class OverviewFeature implements Feature {
           root,
           "Dashboard",
           "What each fix is doing on this tablet right now. Nothing changes until you confirm.",
-          this::refresh);
+          () -> refresh(true));
       banner = new LinearLayout(c);
       banner.setOrientation(LinearLayout.VERTICAL);
       root.addView(banner, new LinearLayout.LayoutParams(-1, -2));
@@ -66,18 +66,20 @@ final class OverviewFeature implements Feature {
       root.addView(summary, new LinearLayout.LayoutParams(-1, -2));
       sections = new LinearLayout(c);
       sections.setOrientation(LinearLayout.VERTICAL);
+      Views.caption(sections, "Reading device status…");
       root.addView(sections);
     }
 
     View view() {
       View view = Views.scroll(root);
-      refresh();
+      refresh(false);
       checkForUpdateInBackground();
       return view;
     }
 
-    void refresh() {
-      h.task("Reading device status", this::read, this::render);
+    void refresh(boolean manual) {
+      if (manual) VectorCli.invalidate(h.root());
+      h.load("Reading device status", this::read, this::render);
     }
 
     /**
@@ -96,6 +98,10 @@ final class OverviewFeature implements Feature {
     }
 
     List<Section> read() {
+      try {
+        VectorCli.prefetch(h.root());
+      } catch (Exception ignored) {
+      }
       List<Section> found = new ArrayList<>();
       for (Feature feature : FeatureRegistry.all()) {
         try {

@@ -121,24 +121,40 @@ final class RecoveryFeature implements Feature {
             + " previous startup scripts are kept.");
 
     LinearLayout reboot = Views.card(l);
-    Views.title(reboot, "Soft reboot");
-    Views.body(
-        reboot,
-        "Ember never starts a full reboot: with a temporary root, a full reboot loses root until"
-            + " you obtain it again. A KernelSU soft reboot restarts Android's apps and services"
-            + " while the kernel and root stay, which loads Vector hooks (the display and Google"
-            + " integrations). It's also in the side bar, so you can change several settings first"
-            + " and soft reboot once.\n\n"
-            + "Changes that depend on a kernel module or a native service starting (the Wi-Fi"
-            + " driver and 6 GHz capability, MMAP audio) aren't confirmed to apply on a soft"
-            + " reboot.");
+    Views.title(reboot, "Reboot & root mode");
+    LinearLayout rebootState = new LinearLayout(c);
+    rebootState.setOrientation(LinearLayout.VERTICAL);
+    Views.caption(rebootState, "Checking KernelSU root mode…");
+    reboot.addView(rebootState);
     Views.callout(
         reboot,
         Views.Tone.WARNING,
         null,
-        "Don't soft reboot right after a failed driver or Wi-Fi configuration change. Check backups"
+        "Don't reboot right after a failed driver or Wi-Fi configuration change. Check backups"
             + " first.");
-    SoftReboot.button(Views.actions(reboot), h, null);
+    LinearLayout rebootActions = Views.actions(reboot);
+    SoftReboot.button(rebootActions, h, null);
+    h.load(
+        "Checking root mode",
+        () -> RootMode.detect(h.root()),
+        mode -> {
+          rebootState.removeAllViews();
+          Views.statusRow(
+              rebootState,
+              "Root mode",
+              mode.mode == RootMode.Mode.UNKNOWN ? null : Boolean.TRUE,
+              mode.label());
+          Views.body(
+              rebootState,
+              mode.summary()
+                  + "\n\nA KernelSU soft reboot restarts Android's apps and services while the"
+                  + " kernel and root stay, which loads Vector hooks (display, Google, audio,"
+                  + " stylus and Theme Store). Changes that depend on a kernel module or early"
+                  + " boot (the Wi-Fi driver, 6 GHz capability, MMAP audio, cold-boot font)"
+                  + " require a full reboot — offered below only when permanent root is"
+                  + " confirmed.");
+          SoftReboot.fullRebootButton(rebootActions, h, mode, null);
+        });
     return Views.scroll(l);
   }
 }

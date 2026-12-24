@@ -42,4 +42,37 @@ public final class SoftReboot {
   public static void button(LinearLayout actions, FeatureHost host, String why) {
     Views.button(actions, "Soft reboot…", () -> offer(host, why));
   }
+
+  /**
+   * Asks first, then starts a full kernel reboot. Only permitted when {@code mode} explicitly
+   * confirms permanent KernelSU root ({@code late_load: false}); refused otherwise so temporary
+   * root users never lose root accidentally.
+   */
+  public static void offerFullReboot(FeatureHost host, RootMode.Info mode, String why) {
+    if (mode == null || !mode.isPermanent()) {
+      host.message("Full reboot is only offered when permanent KernelSU root is confirmed.");
+      return;
+    }
+    host.confirm(
+        "Full reboot now?",
+        (why == null || why.isEmpty() ? "" : why + "\n\n")
+            + "Restarts the kernel and Android ("
+            + mode.label()
+            + " keeps root across cold reboots). Useful after MMAP audio, 6 GHz Wi-Fi, or"
+            + " cold-boot font changes. Unsaved work in open apps is lost.",
+        "Full reboot",
+        () ->
+            host.task(
+                "Starting full reboot",
+                () -> host.root().run(Shell.fullReboot(), 20),
+                r -> host.message("Full reboot starting…")));
+  }
+
+  /** Adds a "Full reboot…" button only when permanent root is confirmed. */
+  public static void fullRebootButton(
+      LinearLayout actions, FeatureHost host, RootMode.Info mode, String why) {
+    if (mode != null && mode.isPermanent()) {
+      Views.button(actions, "Full reboot…", () -> offerFullReboot(host, mode, why));
+    }
+  }
 }

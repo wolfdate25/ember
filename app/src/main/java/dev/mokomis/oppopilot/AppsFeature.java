@@ -201,7 +201,7 @@ final class AppsFeature implements Feature {
     }
 
     void load() {
-      host.task(
+      host.load(
           "Loading apps and their rules",
           () -> {
             PackageManager pm = context.getPackageManager();

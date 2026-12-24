@@ -147,7 +147,7 @@ public final class WifiFeature implements Feature {
     }
 
     void refresh() {
-      h.task("Checking Wi-Fi", () -> WifiStatus.read(h.root(), assets), this::render);
+      h.load("Checking Wi-Fi", () -> WifiStatus.read(h.root(), assets), this::render);
     }
 
     void change(String title, String explanation, String action, Callable<String> work) {

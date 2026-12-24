@@ -10,15 +10,9 @@ import java.util.regex.*;
  * Netflix's non-sensitive DRM/deviceConfig state without ever reading account tokens or cookies.
  */
 public final class NetflixHdrRepository {
-  private static final String EMBER = "dev.mokomis.oppopilot";
+  private static final String EMBER = VectorCli.EMBER;
   private static final String NETFLIX = NetflixHdrSettings.NETFLIX_PACKAGE;
   private static final String PREFS = "/data/data/" + NETFLIX + "/shared_prefs/nfxpref.xml";
-
-  private static final String VECTOR_CLI =
-      "APK=/data/adb/modules/zygisk_vector/daemon.apk\n"
-          + "vcli() { [ -f \"$APK\" ] || return 0; /system/bin/app_process"
-          + " -Djava.class.path=\"$APK\" /system/bin --nice-name=VectorCli"
-          + " org.matrix.vector.daemon.Cli \"$@\" 2>/dev/null || true; }\n";
 
   private final RootExecutor root;
 
@@ -84,10 +78,35 @@ public final class NetflixHdrRepository {
   }
 
   public Status read() throws Exception {
+    VectorCli.Snapshot snap = VectorCli.cached(root);
+    if (snap != null) {
+      String out =
+          root.run(
+              Shell.guard()
+                  + "echo @@prop\n"
+                  + "getprop "
+                  + NetflixHdrSettings.PROP
+                  + "\n"
+                  + "echo @@installed\n"
+                  + "if pm list packages "
+                  + NETFLIX
+                  + " | grep -qx 'package:"
+                  + NETFLIX
+                  + "'; then echo yes; else echo no; fi\n"
+                  + "echo @@prefs\n"
+                  + "if [ -f "
+                  + PREFS
+                  + " ]; then\n"
+                  + " grep -E 'name=\"(nf_drm_crypto_provider|nf_drm_system_id|nf_drm_esn|deviceConfig)\"' "
+                  + PREFS
+                  + " || true\n"
+                  + "fi\n");
+      return parseWithVector(out, snap.emberModule(), snap.inScope(NETFLIX), snap.tailLogContaining("Netflix HDR spoof", 5));
+    }
     return parse(
         root.run(
             Shell.guard()
-                + VECTOR_CLI
+                + VectorCli.SHELL_HELPER
                 + "echo @@prop\n"
                 + "getprop "
                 + NetflixHdrSettings.PROP
@@ -117,14 +136,23 @@ public final class NetflixHdrRepository {
   }
 
   static Status parse(String out) {
-    Map<String, List<String>> s = sections(out);
-    String presetId = NetflixHdrSettings.normalize(first(s, "prop", ""));
-    boolean installed = "yes".equals(first(s, "installed", "no"));
-    Map<String, String> modules = listing(s.get("modules"), "PACKAGE", "STATUS");
-    Map<String, String> scope = listing(s.get("scope"), "APP_PACKAGE", "USER_ID");
+    Map<String, List<String>> s = VectorCli.sections(out);
+    Map<String, String> modules = VectorCli.listing(s.get("modules"), "PACKAGE", "STATUS");
+    Map<String, String> scope = VectorCli.listing(s.get("scope"), "APP_PACKAGE", "USER_ID");
     String ember = modules == null ? null : modules.getOrDefault(EMBER, "absent");
     Boolean inScope = scope == null ? null : scope.containsKey(NETFLIX);
-    List<String> logLines = s.getOrDefault("log", Collections.emptyList());
+    return parseSections(s, ember, inScope, s.getOrDefault("log", Collections.emptyList()));
+  }
+
+  private static Status parseWithVector(
+      String out, String ember, Boolean inScope, List<String> logLines) {
+    return parseSections(VectorCli.sections(out), ember, inScope, logLines);
+  }
+
+  private static Status parseSections(
+      Map<String, List<String>> s, String ember, Boolean inScope, List<String> logLines) {
+    String presetId = NetflixHdrSettings.normalize(VectorCli.first(s, "prop", ""));
+    boolean installed = "yes".equals(VectorCli.first(s, "installed", "no"));
     String lastHook = "";
     for (int i = logLines.size() - 1; i >= 0; i--) {
       int idx = logLines.get(i).indexOf("Netflix HDR spoof");
@@ -201,38 +229,19 @@ public final class NetflixHdrRepository {
     root.run(
         Shell.guard()
             + Shell.lock("display")
-            + VECTOR_CLI
-            + "[ -f \"$APK\" ] || fail 'Vector is not installed.'\n"
+            + VectorCli.SHELL_HELPER
             + "pm list packages "
             + NETFLIX
             + " | grep -qx 'package:"
             + NETFLIX
             + "' || fail 'Netflix is not installed.'\n"
-            + "vcli modules enable "
-            + EMBER
-            + " >/dev/null\n"
-            + "cur=$(vcli --json scope ls "
-            + EMBER
-            + " | tr -d ' \\n' | grep -oE"
-            + " '\"APP_PACKAGE\":\"[A-Za-z0-9._]+\",\"USER_ID\":[0-9]+' | sed -E"
-            + " 's/\"APP_PACKAGE\":\"([^\"]+)\",\"USER_ID\":([0-9]+)/\\1\\/\\2/' || true)\n"
-            + "list=$(printf '%s\\n' $cur "
-            + NETFLIX
-            + "/0 | sort -u | tr '\\n' ' ')\n"
-            + "vcli scope set "
-            + EMBER
-            + " $list >/dev/null\n"
-            + "after=$(vcli --json scope ls "
-            + EMBER
-            + " | tr -d ' \\n')\n"
-            + "printf '%s' \"$after\" | grep -q '\"APP_PACKAGE\":\""
-            + NETFLIX
-            + "\"' || fail 'Vector did not save Netflix in Ember'\"'\"'s scope.'\n"
+            + VectorCli.addScopeScript(NETFLIX)
             + "am force-stop "
             + NETFLIX
             + " 2>/dev/null || true\n"
             + "echo ok\n",
         60);
+    VectorCli.invalidate(root);
     return "Netflix added to Ember's Vector scope and stopped. No reboot required.";
   }
 
@@ -254,42 +263,5 @@ public final class NetflixHdrRepository {
             + " | grep -qi 'Success' || fail 'Could not clear Netflix app data.'\n"
             + "echo ok\n");
     return "Netflix data cleared. Open Netflix and sign in again to check Playback Specification.";
-  }
-
-  private static Map<String, List<String>> sections(String out) {
-    Map<String, List<String>> sections = new HashMap<>();
-    List<String> current = null;
-    for (String line : out.split("\n")) {
-      line = line.trim();
-      if (line.startsWith("@@")) sections.put(line.substring(2), current = new ArrayList<>());
-      else if (current != null && !line.isEmpty()) current.add(line);
-    }
-    return sections;
-  }
-
-  private static String first(Map<String, List<String>> s, String key, String def) {
-    List<String> v = s.get(key);
-    return v == null || v.isEmpty() ? def : v.get(0);
-  }
-
-  private static Map<String, String> listing(
-      List<String> lines, String keyField, String valueField) {
-    if (lines == null) return null;
-    String json = String.join("\n", lines);
-    if (!Pattern.compile("\"success\"\\s*:\\s*true").matcher(json).find()) return null;
-    Map<String, String> rows = new HashMap<>();
-    Matcher entry = Pattern.compile("\\{[^{}]*\\}").matcher(json);
-    while (entry.find()) {
-      String key = field(entry.group(), keyField), value = field(entry.group(), valueField);
-      if (key != null && value != null) rows.put(key, value);
-    }
-    return rows;
-  }
-
-  private static String field(String object, String name) {
-    Matcher m =
-        Pattern.compile("\"" + Pattern.quote(name) + "\"\\s*:\\s*(?:\"([^\"]*)\"|([^,}\\s]+))")
-            .matcher(object);
-    return !m.find() ? null : m.group(1) != null ? m.group(1) : m.group(2);
   }
 }

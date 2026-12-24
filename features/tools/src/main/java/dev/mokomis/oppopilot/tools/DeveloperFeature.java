@@ -77,7 +77,7 @@ public final class DeveloperFeature implements Feature {
     Runnable[] read = new Runnable[1];
     read[0] =
         () ->
-            host.task(
+            host.load(
                 "Checking wireless debugging",
                 () -> DeveloperDashboard.read(c, host),
                 controls -> {

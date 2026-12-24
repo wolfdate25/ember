@@ -62,7 +62,7 @@ public final class GpuFeature implements Feature {
     Runnable[] refresh = new Runnable[1];
     refresh[0] =
         () ->
-            h.task(
+            h.load(
                 "Reading GPU state",
                 () -> new State(repo.inspect(), repo.startupEnabled()),
                 s -> render(body, s, repo, h, refresh[0]));

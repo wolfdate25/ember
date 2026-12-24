@@ -141,7 +141,7 @@ public final class AudioFeature implements Feature {
     state.setOrientation(LinearLayout.VERTICAL);
     Runnable read =
         () ->
-            h.task(
+            h.load(
                 "Reading audio policy",
                 () -> {
                   repo.load();

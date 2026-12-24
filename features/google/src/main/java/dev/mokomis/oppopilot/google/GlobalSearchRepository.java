@@ -29,6 +29,7 @@ public final class GlobalSearchRepository {
   }
 
   public Status read() throws Exception {
+    VectorCli.Snapshot snap = VectorCli.cached(root);
     StringBuilder s =
         new StringBuilder(Shell.guard())
             .append("echo @@prop\ngetprop ")
@@ -43,24 +44,22 @@ public final class GlobalSearchRepository {
           .append(c.pkg)
           .append("' || true\n");
     }
-    s.append("echo @@log\n")
-        .append("APK=/data/adb/modules/zygisk_vector/daemon.apk\n")
-        .append("if [ -f \"$APK\" ]; then\n")
-        .append(" /system/bin/app_process -Djava.class.path=\"$APK\" /system/bin --nice-name=VectorCli org.matrix.vector.daemon.Cli log cat 2>/dev/null | grep -F 'Global search hooks installed' | tail -n 1 || true\n")
-        .append("fi\n");
+    if (snap != null) {
+      Map<String, List<String>> sec = VectorCli.sections(root.run(s.toString()));
+      String target = GlobalSearchSettings.normalize(VectorCli.first(sec, "prop", ""));
+      Set<String> installed =
+          new LinkedHashSet<>(sec.getOrDefault("installed", Collections.emptyList()));
+      return new Status(target, installed, snap.hasLog("Global search hooks installed"));
+    }
+    s.append(VectorCli.SHELL_HELPER)
+        .append("echo @@log\n")
+        .append("vcli log cat | grep -F 'Global search hooks installed' | tail -n 1 || true\n");
     return parse(root.run(s.toString()));
   }
 
   static Status parse(String out) {
-    Map<String, List<String>> sec = new HashMap<>();
-    List<String> cur = null;
-    for (String line : out.split("\n")) {
-      line = line.trim();
-      if (line.startsWith("@@")) sec.put(line.substring(2), cur = new ArrayList<>());
-      else if (cur != null && !line.isEmpty()) cur.add(line);
-    }
-    List<String> propLines = sec.getOrDefault("prop", Collections.emptyList());
-    String target = GlobalSearchSettings.normalize(propLines.isEmpty() ? "" : propLines.get(0));
+    Map<String, List<String>> sec = VectorCli.sections(out);
+    String target = GlobalSearchSettings.normalize(VectorCli.first(sec, "prop", ""));
     Set<String> installed = new LinkedHashSet<>(sec.getOrDefault("installed", Collections.emptyList()));
     boolean logged = !sec.getOrDefault("log", Collections.emptyList()).isEmpty();
     return new Status(target, installed, logged);

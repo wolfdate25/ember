@@ -114,16 +114,33 @@ public final class DisplayRepository {
     return "Animations set to " + scale + "×.";
   }
 
-  private static final String PACKAGE = "dev.mokomis.oppopilot";
+  private static final String PACKAGE = VectorCli.EMBER;
   private static final String LEGACY_HOOK = "dev.opd2515.refreshmanager";
+  private static final Pattern HOOK_LOG_PATTERN =
+      Pattern.compile("OppoPilotRefresh|dev\\.mokomis\\.oppopilot|refresh policy hook");
 
   /**
    * Whether Vector has Ember's hook loaded, as far as a read-only look can tell. Logcat's main
    * buffer on this tablet rolls over within a minute of boot, so Vector's own log, which lasts the
-   * whole boot, is read too. Vector's settings are only asked for when the log doesn't settle it,
-   * since each question starts a Java runtime.
+   * whole boot, is read too. Reuses a cached {@link VectorCli.Snapshot} when available.
    */
   public CheckResult hookStatus() throws Exception {
+    VectorCli.Snapshot snap = VectorCli.cached(root);
+    if (snap != null) {
+      String lcOut =
+          root.run(
+              Shell.guard()
+                  + "HOOK='OppoPilotRefresh|dev\\.mokomis\\.oppopilot|refresh policy hook'\n"
+                  + "logcat -d -s OppoPilotRefresh:I VectorContext:I 2>/dev/null"
+                  + " | grep -E \"$HOOK\" | tail -n 20 || true\n");
+      List<String> hookLines = new ArrayList<>();
+      for (String line : lcOut.split("\n")) {
+        String t = line.trim();
+        if (!t.isEmpty()) hookLines.add(t);
+      }
+      hookLines.addAll(snap.tailLogMatching(HOOK_LOG_PATTERN, 40));
+      return evaluateHookStatus(hookLines, snap.modules, snap.scope);
+    }
     return parseHookStatus(
         root.run(
             Shell.guard()
@@ -131,13 +148,8 @@ public final class DisplayRepository {
                 + "LC=$(logcat -d -s OppoPilotRefresh:I VectorContext:I 2>/dev/null"
                 + " | grep -E \"$HOOK\" | tail -n 20 || true)\n"
                 + "printf '@@logcat\\n%s\\n' \"$LC\"\n"
-                // Vector's `cli` wrapper prefers /data/local/tmp/daemon.apk, which anything with
-                // adb shell can write; run the module's own daemon instead.
-                + "APK=/data/adb/modules/zygisk_vector/daemon.apk\n"
+                + VectorCli.SHELL_HELPER
                 + "[ -f \"$APK\" ] || exit 0\n"
-                + "vcli() { /system/bin/app_process -Djava.class.path=\"$APK\" /system/bin"
-                + " --nice-name=VectorCli org.matrix.vector.daemon.Cli \"$@\" 2>/dev/null || true;"
-                + " }\n"
                 + "VL=$(vcli log cat | grep -E \"$HOOK\" | tail -n 40 || true)\n"
                 + "printf '@@vectorlog\\n%s\\n' \"$VL\"\n"
                 + "case \"$LC$VL\" in\n"
@@ -153,17 +165,17 @@ public final class DisplayRepository {
   }
 
   public static CheckResult parseHookStatus(String out) {
-    Map<String, List<String>> sections = new HashMap<>();
-    List<String> current = null;
-    for (String line : out.split("\n")) {
-      line = line.trim();
-      if (line.startsWith("@@")) sections.put(line.substring(2), current = new ArrayList<>());
-      else if (current != null && !line.isEmpty()) current.add(line);
-    }
+    Map<String, List<String>> sections = VectorCli.sections(out);
     List<String> hookLines = new ArrayList<>();
     hookLines.addAll(sections.getOrDefault("logcat", Collections.emptyList()));
     hookLines.addAll(sections.getOrDefault("vectorlog", Collections.emptyList()));
-    Map<String, String> modules = listing(sections.get("modules"), "PACKAGE", "STATUS");
+    Map<String, String> modules = VectorCli.listing(sections.get("modules"), "PACKAGE", "STATUS");
+    Map<String, String> scope = VectorCli.listing(sections.get("scope"), "APP_PACKAGE", "USER_ID");
+    return evaluateHookStatus(hookLines, modules, scope);
+  }
+
+  private static CheckResult evaluateHookStatus(
+      List<String> hookLines, Map<String, String> modules, Map<String, String> scope) {
     boolean legacyOn = modules != null && "enabled".equals(modules.get(LEGACY_HOOK));
 
     // Once installed, the hook stays for the whole boot; an earlier failed attempt with another
@@ -189,7 +201,6 @@ public final class DisplayRepository {
     if (legacyOn)
       return CheckResult.missing(
           "OPD2515 Refresh Manager is also turned on in Vector. Turn it off and soft reboot.");
-    Map<String, String> scope = listing(sections.get("scope"), "APP_PACKAGE", "USER_ID");
     if (scope == null) return CheckResult.unknown("Couldn't read Ember's scope from Vector.");
     if (!scope.containsKey("system"))
       return CheckResult.missing(
@@ -204,31 +215,5 @@ public final class DisplayRepository {
   private static boolean anyContains(List<String> lines, String text) {
     for (String line : lines) if (line.contains(text)) return true;
     return false;
-  }
-
-  /**
-   * Reads a `vector-cli --json` listing into key-field → value-field. Returns null unless the CLI
-   * reported success, so an error message is never read as an empty list.
-   */
-  private static Map<String, String> listing(List<String> lines, String keyField, String valueField) {
-    if (lines == null) return null;
-    String json = String.join("\n", lines);
-    if (!Pattern.compile("\"success\"\\s*:\\s*true").matcher(json).find()) return null;
-    Map<String, String> rows = new HashMap<>();
-    // The entries are the only objects without nested braces.
-    Matcher entry = Pattern.compile("\\{[^{}]*\\}").matcher(json);
-    while (entry.find()) {
-      String key = field(entry.group(), keyField), value = field(entry.group(), valueField);
-      if (key != null && value != null) rows.put(key, value);
-    }
-    return rows;
-  }
-
-  private static String field(String object, String name) {
-    Matcher m =
-        Pattern.compile(
-                "\"" + Pattern.quote(name) + "\"\\s*:\\s*(?:\"([^\"]*)\"|([^,}\\s]+))")
-            .matcher(object);
-    return !m.find() ? null : m.group(1) != null ? m.group(1) : m.group(2);
   }
 }

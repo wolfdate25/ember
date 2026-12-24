@@ -19,13 +19,6 @@ public final class VolumeRepository {
     this.root = root;
   }
 
-  /** Runs Vector's daemon from its module folder, only to read whether the hooks have loaded. */
-  private static final String VECTOR_CLI =
-      "APK=/data/adb/modules/zygisk_vector/daemon.apk\n"
-          + "vcli() { [ -f \"$APK\" ] || return 0; /system/bin/app_process"
-          + " -Djava.class.path=\"$APK\" /system/bin --nice-name=VectorCli"
-          + " org.matrix.vector.daemon.Cli \"$@\" 2>/dev/null || true; }\n";
-
   public static final class State {
     public final int steps, volup;
 
@@ -52,10 +45,24 @@ public final class VolumeRepository {
   }
 
   public State read() throws Exception {
+    VectorCli.Snapshot snap = VectorCli.cached(root);
+    if (snap != null) {
+      String out =
+          root.run(
+              Shell.guard()
+                  + "getprop | grep '^\\["
+                  + AudioSettings.PREFIX.replace(".", "\\.")
+                  + "' || true\n");
+      Map<String, String> raw = AudioSettings.parseGetprop(out);
+      int steps = AudioSettings.value(AudioSettings.STEPS, raw.get(AudioSettings.STEPS));
+      int volup = AudioSettings.value(AudioSettings.VOLUP, raw.get(AudioSettings.VOLUP));
+      boolean ready = snap.hasLog("Ember audio hooks ready in system");
+      return new State(steps, volup, ready, snap.daemonPresent);
+    }
     return parse(
         root.run(
             Shell.guard()
-                + VECTOR_CLI
+                + VectorCli.SHELL_HELPER
                 + "echo @@props\n"
                 + "getprop | grep '^\\["
                 + AudioSettings.PREFIX.replace(".", "\\.")
@@ -65,7 +72,7 @@ public final class VolumeRepository {
   }
 
   static State parse(String out) {
-    Map<String, List<String>> s = sections(out);
+    Map<String, List<String>> s = VectorCli.sections(out);
     Map<String, String> raw =
         AudioSettings.parseGetprop(String.join("\n", s.getOrDefault("props", List.of())));
     int steps = AudioSettings.value(AudioSettings.STEPS, raw.get(AudioSettings.STEPS));
@@ -107,16 +114,5 @@ public final class VolumeRepository {
             + " did not save; nothing was changed.'; }\n"
             + "echo saved\n");
     return "Saved.";
-  }
-
-  private static Map<String, List<String>> sections(String out) {
-    Map<String, List<String>> sections = new HashMap<>();
-    List<String> current = null;
-    for (String line : out.split("\n")) {
-      line = line.trim();
-      if (line.startsWith("@@")) sections.put(line.substring(2), current = new ArrayList<>());
-      else if (current != null && !line.isEmpty()) current.add(line);
-    }
-    return sections;
   }
 }

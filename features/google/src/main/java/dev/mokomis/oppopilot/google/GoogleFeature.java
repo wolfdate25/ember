@@ -202,7 +202,7 @@ public final class GoogleFeature implements Feature {
 
   public List<DashboardControl> dashboard(Context c, FeatureHost h) throws Exception {
     GoogleRepository repo = new GoogleRepository(h.root());
-    GoogleRepository.Status s = repo.read();
+    Map<String, Integer> values = repo.readSwitchValues();
     List<DashboardControl> out = new ArrayList<>();
     Object[][] rows = {
       {CTS, GoogleSettings.CTS, "Circle to Search", "Long-press the gesture bar"},
@@ -218,7 +218,7 @@ public final class GoogleFeature implements Feature {
                   (String) r[2],
                   (String) r[3],
                   "Saved setting; takes effect on a soft reboot",
-                  s.on(key),
+                  values.getOrDefault(key, 0) == 1,
                   "google",
                   "Saved. It loads at your next soft reboot.",
                   "Turned off.",
@@ -251,11 +251,18 @@ public final class GoogleFeature implements Feature {
     Runnable[] refresh = new Runnable[1];
     refresh[0] =
         () ->
-            h.task(
+            h.load(
                 "Reading Google integrations",
                 () -> new GoogleSnapshot(repo.read(), searchRepo.read()),
                 snap -> render(body, snap.google, snap.search, repo, searchRepo, h, refresh[0]));
-    Views.header(page, title(), description(), refresh[0]);
+    Views.header(
+        page,
+        title(),
+        description(),
+        () -> {
+          VectorCli.invalidate(h.root());
+          refresh[0].run();
+        });
     page.addView(body);
     refresh[0].run();
     return Views.scroll(page);

@@ -608,26 +608,26 @@ public final class DisplayFeature implements Feature {
 
     Runnable reloadNetflix =
         () ->
-            h.task(
+            h.load(
                 "Reading Netflix HDR state",
                 netflixRepo::read,
                 st -> renderNetflixHdr(c, netflixState, st, netflixRepo, h, readAll[0]));
     Runnable reloadFont =
         () ->
-            h.task(
+            h.load(
                 "Reading system font state",
                 fontRepo::read,
                 st -> renderSystemFont(c, fontState, st, pendingFont, fontRepo, h, readAll[0]));
     Runnable reloadAnim =
         () ->
-            h.task(
+            h.load(
                 "Reading animation speed",
                 repo::animationScales,
                 scales -> renderAnimation(animState, scales, repo, h, readAll[0]));
 
     readAll[0] =
         () ->
-            h.task(
+            h.load(
                 "Reading display state",
                 () ->
                     new DisplaySnapshot(

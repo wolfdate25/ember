@@ -3,7 +3,6 @@ package dev.mokomis.oppopilot.themestore;
 
 import dev.mokomis.oppopilot.core.*;
 import java.util.*;
-import java.util.regex.*;
 
 /**
  * Reads and writes Theme Store hook settings ({@code persist.ember.themestore.*}) and manages
@@ -11,14 +10,8 @@ import java.util.regex.*;
  * if the readback differs.
  */
 public final class ThemeStoreRepository {
-  static final String EMBER = "dev.mokomis.oppopilot";
+  static final String EMBER = VectorCli.EMBER;
   static final String THEMESTORE = ThemeStoreSettings.PACKAGE;
-
-  private static final String VECTOR_CLI =
-      "APK=/data/adb/modules/zygisk_vector/daemon.apk\n"
-          + "vcli() { [ -f \"$APK\" ] || return 0; /system/bin/app_process"
-          + " -Djava.class.path=\"$APK\" /system/bin --nice-name=VectorCli"
-          + " org.matrix.vector.daemon.Cli \"$@\" 2>/dev/null || true; }\n";
 
   private final RootExecutor root;
 
@@ -110,10 +103,36 @@ public final class ThemeStoreRepository {
   }
 
   public Status read() throws Exception {
+    VectorCli.Snapshot snap = VectorCli.cached(root);
+    if (snap != null) {
+      String out =
+          root.run(
+              Shell.guard()
+                  + "echo @@props\n"
+                  + "getprop | grep '^\\["
+                  + ThemeStoreSettings.PREFIX.replace(".", "\\.")
+                  + "' || true\n"
+                  + "echo @@app\n"
+                  + "if pm list packages -e "
+                  + THEMESTORE
+                  + " | grep -qx 'package:"
+                  + THEMESTORE
+                  + "'; then echo enabled; elif pm list packages "
+                  + THEMESTORE
+                  + " | grep -qx 'package:"
+                  + THEMESTORE
+                  + "'; then echo disabled; else echo absent; fi\n");
+      Map<String, List<String>> s = VectorCli.sections(out);
+      Map<String, String> raw =
+          ThemeStoreSettings.parseGetprop(String.join("\n", s.getOrDefault("props", List.of())));
+      String app = VectorCli.first(s, "app", "absent");
+      List<String> hooks = extractHookLines(snap.tailLogContaining("ThemeStore:", 10));
+      return new Status(raw, app, snap.emberModule(), snap.inScope(THEMESTORE), hooks);
+    }
     return parse(
         root.run(
             Shell.guard()
-                + VECTOR_CLI
+                + VectorCli.SHELL_HELPER
                 + "echo @@props\n"
                 + "getprop | grep '^\\["
                 + ThemeStoreSettings.PREFIX.replace(".", "\\.")
@@ -139,20 +158,25 @@ public final class ThemeStoreRepository {
   }
 
   static Status parse(String out) {
-    Map<String, List<String>> s = sections(out);
+    Map<String, List<String>> s = VectorCli.sections(out);
     Map<String, String> raw =
         ThemeStoreSettings.parseGetprop(String.join("\n", s.getOrDefault("props", List.of())));
-    String app = first(s, "app", "absent");
-    Map<String, String> modules = listing(s.get("modules"), "PACKAGE", "STATUS");
-    Map<String, String> scope = listing(s.get("scope"), "APP_PACKAGE", "USER_ID");
+    String app = VectorCli.first(s, "app", "absent");
+    Map<String, String> modules = VectorCli.listing(s.get("modules"), "PACKAGE", "STATUS");
+    Map<String, String> scope = VectorCli.listing(s.get("scope"), "APP_PACKAGE", "USER_ID");
     String ember = modules == null ? null : modules.getOrDefault(EMBER, "absent");
     Boolean inScope = scope == null ? null : scope.containsKey(THEMESTORE);
+    List<String> hooks = extractHookLines(s.getOrDefault("log", List.of()));
+    return new Status(raw, app, ember, inScope, hooks);
+  }
+
+  private static List<String> extractHookLines(List<String> lines) {
     List<String> hooks = new ArrayList<>();
-    for (String line : s.getOrDefault("log", List.of())) {
+    for (String line : lines) {
       int idx = line.indexOf("ThemeStore:");
       if (idx >= 0) hooks.add(line.substring(idx).trim());
     }
-    return new Status(raw, app, ember, inScope, hooks);
+    return hooks;
   }
 
   /**
@@ -218,42 +242,19 @@ public final class ThemeStoreRepository {
     root.run(
         Shell.guard()
             + Shell.lock("themestore")
-            + VECTOR_CLI
-            + "[ -f \"$APK\" ] || fail 'Vector is not installed.'\n"
+            + VectorCli.SHELL_HELPER
             + "pm list packages "
             + THEMESTORE
             + " | grep -qx 'package:"
             + THEMESTORE
             + "' || fail 'Theme Store is not installed.'\n"
-            + "vcli modules enable "
-            + EMBER
-            + " >/dev/null\n"
-            + "cur=$(vcli --json scope ls "
-            + EMBER
-            + " | tr -d ' \\n' | grep -oE"
-            + " '\"APP_PACKAGE\":\"[A-Za-z0-9._]+\",\"USER_ID\":[0-9]+' | sed -E"
-            + " 's/\"APP_PACKAGE\":\"([^\"]+)\",\"USER_ID\":([0-9]+)/\\1\\/\\2/' || true)\n"
-            + "list=$(printf '%s\\n' $cur "
-            + THEMESTORE
-            + "/0 | sort -u | tr '\\n' ' ')\n"
-            + "vcli scope set "
-            + EMBER
-            + " $list >/dev/null\n"
-            + "after=$(vcli --json scope ls "
-            + EMBER
-            + " | tr -d ' \\n')\n"
-            + "printf '%s' \"$after\" | grep -q '\"APP_PACKAGE\":\""
-            + THEMESTORE
-            + "\"' || fail 'Vector did not save Theme Store in Ember'\"'\"'s scope.'\n"
-            + "mods=$(vcli --json modules ls | tr -d ' \\n')\n"
-            + "printf '%s' \"$mods\" | grep -q '\"PACKAGE\":\""
-            + EMBER
-            + "\",\"UID\":[0-9]*,\"STATUS\":\"enabled\"' || fail 'Vector did not turn Ember on.'\n"
+            + VectorCli.addScopeScript(THEMESTORE)
             + "am force-stop "
             + THEMESTORE
             + " 2>/dev/null || true\n"
             + "echo ok\n",
         60);
+    VectorCli.invalidate(root);
     return "Theme Store added to Ember's Vector scope and stopped. Open Theme Store to load hooks.";
   }
 
@@ -293,42 +294,5 @@ public final class ThemeStoreRepository {
     }
     return CheckResult.unknown(
         "Scope is set, but Theme Store hooks haven't logged yet. Open Theme Store to load them.");
-  }
-
-  private static Map<String, List<String>> sections(String out) {
-    Map<String, List<String>> sections = new HashMap<>();
-    List<String> current = null;
-    for (String line : out.split("\n")) {
-      line = line.trim();
-      if (line.startsWith("@@")) sections.put(line.substring(2), current = new ArrayList<>());
-      else if (current != null && !line.isEmpty()) current.add(line);
-    }
-    return sections;
-  }
-
-  private static String first(Map<String, List<String>> s, String key, String def) {
-    List<String> v = s.get(key);
-    return v == null || v.isEmpty() ? def : v.get(0);
-  }
-
-  private static Map<String, String> listing(
-      List<String> lines, String keyField, String valueField) {
-    if (lines == null) return null;
-    String json = String.join("\n", lines);
-    if (!Pattern.compile("\"success\"\\s*:\\s*true").matcher(json).find()) return null;
-    Map<String, String> rows = new HashMap<>();
-    Matcher entry = Pattern.compile("\\{[^{}]*\\}").matcher(json);
-    while (entry.find()) {
-      String key = field(entry.group(), keyField), value = field(entry.group(), valueField);
-      if (key != null && value != null) rows.put(key, value);
-    }
-    return rows;
-  }
-
-  private static String field(String object, String name) {
-    Matcher m =
-        Pattern.compile("\"" + Pattern.quote(name) + "\"\\s*:\\s*(?:\"([^\"]*)\"|([^,}\\s]+))")
-            .matcher(object);
-    return !m.find() ? null : m.group(1) != null ? m.group(1) : m.group(2);
   }
 }

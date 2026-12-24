@@ -196,11 +196,16 @@ final class SetupChecklist {
               } catch (Exception e) {
                 return CheckResult.unknown("Can't check until Ember has root access.");
               }
-              return out.trim().equals("yes")
-                  ? CheckResult.met("A KernelSU-based root provider is active.")
-                  : CheckResult.missing(
-                      "Root works, but KernelSU's tool (ksud) wasn't found — Ember needs KernelSU or"
-                          + " a compatible fork.");
+              if (!out.trim().equals("yes"))
+                return CheckResult.missing(
+                    "Root works, but KernelSU's tool (ksud) wasn't found — Ember needs KernelSU or"
+                        + " a compatible fork.");
+              RootMode.Info mode = RootMode.detect(root);
+              try {
+                VectorCli.prefetch(root);
+              } catch (Exception ignored) {
+              }
+              return CheckResult.met(mode.summary());
             }));
   }
 
@@ -321,6 +326,7 @@ final class SetupChecklist {
     }
     summary.setText("Checking…");
     Context app = a;
+    VectorCli.invalidate(root);
     worker.execute(
         () -> {
           for (Item item : items) {

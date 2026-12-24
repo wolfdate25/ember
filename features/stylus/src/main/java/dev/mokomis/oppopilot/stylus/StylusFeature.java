@@ -103,7 +103,7 @@ public final class StylusFeature implements Feature {
 
     Runnable reload =
         () ->
-            h.task(
+            h.load(
                 "Reading stylus settings",
                 repo::readGlobalState,
                 st -> {

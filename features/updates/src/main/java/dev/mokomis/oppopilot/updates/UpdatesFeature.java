@@ -104,7 +104,7 @@ public final class UpdatesFeature implements Feature {
     state.setOrientation(LinearLayout.VERTICAL);
     Runnable[] read = new Runnable[1];
     read[0] =
-        () -> h.task("Checking system updates", () -> ota(h.root()).read(), s -> render(state, s, h, read[0]));
+        () -> h.load("Checking system updates", () -> ota(h.root()).read(), s -> render(state, s, h, read[0]));
     Views.header(page, title(), description(), read[0]);
     LinearLayout card = Views.fixCard(page, BLOCK);
     card.addView(state);

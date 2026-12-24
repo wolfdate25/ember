@@ -166,11 +166,18 @@ public final class ThemeStoreFeature implements Feature {
     Runnable[] refresh = new Runnable[1];
     refresh[0] =
         () ->
-            h.task(
+            h.load(
                 "Reading Theme Store settings",
                 repo::read,
                 s -> render(body, s, repo, h, refresh[0]));
-    Views.header(page, title(), description(), refresh[0]);
+    Views.header(
+        page,
+        title(),
+        description(),
+        () -> {
+          VectorCli.invalidate(h.root());
+          refresh[0].run();
+        });
     page.addView(body);
     refresh[0].run();
     return Views.scroll(page);

@@ -172,4 +172,17 @@ public final class Shell {
         + "done' _ \"$EMULATE\" </dev/null >/dev/null 2>&1 &\n"
         + "echo started\n";
   }
+
+  /**
+   * Full kernel reboot, strictly for permanent KernelSU root when explicitly confirmed by the
+   * user. Resets ColorOS's {@code boot_monitor} first and runs detached so the root shell exits
+   * cleanly. Never offered on temporary or unknown root modes.
+   */
+  public static String fullReboot() {
+    return guard()
+        + "setsid sh -c 'sleep 1; "
+        + RESET_BOOT_MONITOR
+        + "/system/bin/svc power reboot 2>/dev/null || /system/bin/reboot' </dev/null >/dev/null 2>&1 &\n"
+        + "echo started\n";
+  }
 }

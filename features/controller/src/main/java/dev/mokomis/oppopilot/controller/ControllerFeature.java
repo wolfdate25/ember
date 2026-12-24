@@ -274,7 +274,7 @@ public final class ControllerFeature implements Feature {
     }
 
     void refresh() {
-      h.task("Checking the controller service", this::read, this::render);
+      h.load("Checking the controller service", this::read, this::render);
     }
 
     String read() throws Exception {

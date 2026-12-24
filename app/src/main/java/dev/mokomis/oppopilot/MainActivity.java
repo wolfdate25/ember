@@ -27,11 +27,14 @@ public final class MainActivity extends Activity implements FeatureHost {
   private final List<Feature> features = FeatureRegistry.all();
   private final List<NavItem> navigation = new ArrayList<>();
   private FrameLayout frame, content, shield;
+  private ProgressBar loadingBar;
   private TextView operation;
   /** The setup checklist while it is on screen, so it can re-check when the user comes back. */
   private SetupChecklist setup;
   private boolean busy;
   private int selected;
+  private int pageGeneration;
+  private int activeLoads;
   /** Saved changes that only apply after a soft reboot, in the order they were made. */
   private final Set<String> pendingReboot = new LinkedHashSet<>();
   private LinearLayout rebootBanner;
@@ -94,17 +97,25 @@ public final class MainActivity extends Activity implements FeatureHost {
     boolean wide = Views.wide(this);
     LinearLayout shell = new LinearLayout(this);
     shell.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+    FrameLayout contentHolder = new FrameLayout(this);
     content = new FrameLayout(this);
+    contentHolder.addView(content, new FrameLayout.LayoutParams(-1, -1));
+    loadingBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    loadingBar.setIndeterminate(true);
+    loadingBar.setIndeterminateTintList(ColorStateList.valueOf(ink(color.op_primary)));
+    loadingBar.setVisibility(View.GONE);
+    contentHolder.addView(
+        loadingBar, new FrameLayout.LayoutParams(-1, Views.dp(this, 4), Gravity.TOP));
     if (wide) {
       shell.addView(rail(), new LinearLayout.LayoutParams(Views.dp(this, 100), -1));
       View edge = new View(this);
       edge.setBackgroundColor(ink(color.op_outline));
       shell.addView(edge, new LinearLayout.LayoutParams(Math.max(1, Views.dp(this, 1)), -1));
-      shell.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
+      shell.addView(contentHolder, new LinearLayout.LayoutParams(0, -1, 1));
     } else {
       shell.addView(topBar());
       shell.addView(tabs());
-      shell.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+      shell.addView(contentHolder, new LinearLayout.LayoutParams(-1, 0, 1));
     }
     frame.addView(shell, new FrameLayout.LayoutParams(-1, -1));
     frame.addView(rebootBanner());
@@ -416,6 +427,7 @@ public final class MainActivity extends Activity implements FeatureHost {
       nav.label.setTypeface(on ? Views.medium() : android.graphics.Typeface.DEFAULT);
       nav.item.setSelected(on);
     }
+    pageGeneration++;
     content.removeAllViews();
     content.addView(features.get(selected).createPage(this, this));
   }
@@ -477,6 +489,45 @@ public final class MainActivity extends Activity implements FeatureHost {
 
   public RootExecutor root() {
     return root;
+  }
+
+  @Override
+  public <T> void load(String label, Callable<T> work, Consumer<T> done) {
+    final int gen = pageGeneration;
+    activeLoads++;
+    updateLoadingBar();
+    worker.execute(
+        () -> {
+          try {
+            T result = work.call();
+            runOnUiThread(
+                () -> {
+                  activeLoads = Math.max(0, activeLoads - 1);
+                  updateLoadingBar();
+                  if (isDestroyed() || pageGeneration != gen) return;
+                  done.accept(result);
+                });
+          } catch (Exception e) {
+            runOnUiThread(
+                () -> {
+                  activeLoads = Math.max(0, activeLoads - 1);
+                  updateLoadingBar();
+                  if (isDestroyed() || pageGeneration != gen) return;
+                  String reason = e.getMessage() == null ? e.toString() : e.getMessage();
+                  new AlertDialog.Builder(this)
+                      .setTitle("Couldn't finish: " + label)
+                      .setMessage(reason)
+                      .setPositiveButton("OK", null)
+                      .show();
+                });
+          }
+        });
+  }
+
+  private void updateLoadingBar() {
+    if (loadingBar != null) {
+      loadingBar.setVisibility(activeLoads > 0 && !busy ? View.VISIBLE : View.GONE);
+    }
   }
 
   public <T> void task(String label, Callable<T> work, Consumer<T> done) {

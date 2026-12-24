@@ -53,7 +53,7 @@ public final class GoogleRepository {
         .append("fi\n")
         .toString();
   }
-  static final String EMBER = "dev.mokomis.oppopilot";
+  static final String EMBER = VectorCli.EMBER;
   static final String COLORCTS_PREFS = "/data/data/" + COLORCTS + "/shared_prefs/settings.xml";
 
   /** Processes Ember's Google hooks run in, as named in their log lines and Vector's scope. */
@@ -70,13 +70,6 @@ public final class GoogleRepository {
     this.root = root;
   }
 
-  /** Runs Vector's daemon from its module folder, as DisplayRepository does; never /data/local/tmp. */
-  private static final String VECTOR_CLI =
-      "APK=/data/adb/modules/zygisk_vector/daemon.apk\n"
-          + "vcli() { [ -f \"$APK\" ] || return 0; /system/bin/app_process"
-          + " -Djava.class.path=\"$APK\" /system/bin --nice-name=VectorCli"
-          + " org.matrix.vector.daemon.Cli \"$@\" 2>/dev/null || true; }\n";
-
   /** Shell test: Vector's module list says this package is enabled. */
   private static String enabledInVector(String pkg) {
     return "vcli --json modules ls | tr -d ' \\n' | grep -q '\"PACKAGE\":\""
@@ -86,7 +79,7 @@ public final class GoogleRepository {
 
   /** Fails when Vector's module list says ColorCTS or MiCTS is enabled. */
   private static final String NO_COLORCTS =
-      VECTOR_CLI
+      VectorCli.SHELL_HELPER
           + "if "
           + enabledInVector(COLORCTS)
           + " || "
@@ -202,54 +195,78 @@ public final class GoogleRepository {
     }
   }
 
-  public Status read() throws Exception {
-    return parse(
+  /** Lightweight prop-only read used by Dashboard cards without spawning pm/settings/VectorCli. */
+  public Map<String, Integer> readSwitchValues() throws Exception {
+    String out =
         root.run(
             Shell.guard()
-                + VECTOR_CLI
-                + "echo @@props\n"
                 + "getprop | grep '^\\["
                 + GoogleSettings.PREFIX.replace(".", "\\.")
-                + "' || true\n"
-                + "echo @@google\n"
-                + "if pm list packages -e "
-                + GSA
-                + " | grep -qx 'package:"
-                + GSA
-                + "'; then echo enabled; elif pm list packages "
-                + GSA
-                + " | grep -qx 'package:"
-                + GSA
-                + "'; then echo disabled; else echo absent; fi\n"
-                + "echo @@gemini\n"
-                + "if pm list packages -e "
-                + BARD
-                + " | grep -qx 'package:"
-                + BARD
-                + "'; then echo enabled; elif pm list packages "
-                + BARD
-                + " | grep -qx 'package:"
-                + BARD
-                + "'; then echo disabled; else echo absent; fi\n"
-                + "echo @@assistant\nsettings get secure assistant\n"
-                + "echo @@voice\nsettings get secure voice_interaction_service\n"
-                + "echo @@role\ncmd role get-role-holders "
-                + ROLE
-                + " 2>/dev/null | head -n 1\n"
-                + "echo @@wakeup\nsettings get secure speech_assist_power_wakeup\n"
-                + "echo @@structure\nsettings get secure assist_structure_enabled\n"
-                + "echo @@screenshot\nsettings get secure assist_screenshot_enabled\n"
-                + "echo @@colorcts\n"
-                + "if pm list packages "
-                + COLORCTS
-                + " | grep -qx 'package:"
-                + COLORCTS
-                + "'; then echo installed; fi\n"
-                + "[ ! -f "
-                + COLORCTS_PREFS
-                + " ] || echo prefs\n"
-                + "echo @@breeno\n"
-                + breeno(null).readScript()
+                + "' || true\n");
+    return GoogleSettings.effective(GoogleSettings.parseGetprop(out));
+  }
+
+  public Status read() throws Exception {
+    VectorCli.Snapshot snap = VectorCli.cached(root);
+    String baseScript =
+        Shell.guard()
+            + "echo @@props\n"
+            + "getprop | grep '^\\["
+            + GoogleSettings.PREFIX.replace(".", "\\.")
+            + "' || true\n"
+            + "echo @@google\n"
+            + "if pm list packages -e "
+            + GSA
+            + " | grep -qx 'package:"
+            + GSA
+            + "'; then echo enabled; elif pm list packages "
+            + GSA
+            + " | grep -qx 'package:"
+            + GSA
+            + "'; then echo disabled; else echo absent; fi\n"
+            + "echo @@gemini\n"
+            + "if pm list packages -e "
+            + BARD
+            + " | grep -qx 'package:"
+            + BARD
+            + "'; then echo enabled; elif pm list packages "
+            + BARD
+            + " | grep -qx 'package:"
+            + BARD
+            + "'; then echo disabled; else echo absent; fi\n"
+            + "echo @@assistant\nsettings get secure assistant\n"
+            + "echo @@voice\nsettings get secure voice_interaction_service\n"
+            + "echo @@role\ncmd role get-role-holders "
+            + ROLE
+            + " 2>/dev/null | head -n 1\n"
+            + "echo @@wakeup\nsettings get secure speech_assist_power_wakeup\n"
+            + "echo @@structure\nsettings get secure assist_structure_enabled\n"
+            + "echo @@screenshot\nsettings get secure assist_screenshot_enabled\n"
+            + "echo @@colorcts\n"
+            + "if pm list packages "
+            + COLORCTS
+            + " | grep -qx 'package:"
+            + COLORCTS
+            + "'; then echo installed; fi\n"
+            + "[ ! -f "
+            + COLORCTS_PREFS
+            + " ] || echo prefs\n"
+            + "echo @@breeno\n"
+            + breeno(null).readScript();
+    if (snap != null) {
+      Map<String, List<String>> s = VectorCli.sections(root.run(baseScript));
+      Set<String> ready = new TreeSet<>();
+      Pattern p = Pattern.compile("Google integrations ready in ([a-z]+)");
+      for (String line : snap.logLines) {
+        Matcher m = p.matcher(line);
+        if (m.find()) ready.add(m.group(1));
+      }
+      return buildStatus(s, snap.modules, snap.scope, ready);
+    }
+    return parse(
+        root.run(
+            baseScript
+                + VectorCli.SHELL_HELPER
                 + "echo @@log\n"
                 + "vcli log cat | grep -oE 'Google integrations ready in [a-z]+' | sort -u || true\n"
                 + "echo @@modules\nvcli --json modules ls\n"
@@ -259,28 +276,36 @@ public final class GoogleRepository {
   }
 
   static Status parse(String out) {
-    Map<String, List<String>> s = sections(out);
-    Map<String, String> raw =
-        GoogleSettings.parseGetprop(String.join("\n", s.getOrDefault("props", List.of())));
-    String google = first(s, "google", "absent");
-    String gemini = first(s, "gemini", "absent");
-    String assistant = first(s, "assistant", "");
-    String voice = first(s, "voice", "");
-    if (assistant.equals("null")) assistant = "";
-    if (voice.equals("null")) voice = "";
-    List<String> cts = s.getOrDefault("colorcts", List.of());
+    Map<String, List<String>> s = VectorCli.sections(out);
     Set<String> ready = new TreeSet<>();
     for (String line : s.getOrDefault("log", List.of())) {
       Matcher m = Pattern.compile("ready in ([a-z]+)$").matcher(line);
       if (m.find()) ready.add(m.group(1));
     }
-    Map<String, String> modules = listing(s.get("modules"), "PACKAGE", "STATUS");
-    Map<String, String> scopeRows = listing(s.get("scope"), "APP_PACKAGE", "USER_ID");
+    Map<String, String> modules = VectorCli.listing(s.get("modules"), "PACKAGE", "STATUS");
+    Map<String, String> scopeRows = VectorCli.listing(s.get("scope"), "APP_PACKAGE", "USER_ID");
+    return buildStatus(s, modules, scopeRows, ready);
+  }
+
+  private static Status buildStatus(
+      Map<String, List<String>> s,
+      Map<String, String> modules,
+      Map<String, String> scopeRows,
+      Set<String> ready) {
+    Map<String, String> raw =
+        GoogleSettings.parseGetprop(String.join("\n", s.getOrDefault("props", List.of())));
+    String google = VectorCli.first(s, "google", "absent");
+    String gemini = VectorCli.first(s, "gemini", "absent");
+    String assistant = VectorCli.first(s, "assistant", "");
+    String voice = VectorCli.first(s, "voice", "");
+    if (assistant.equals("null")) assistant = "";
+    if (voice.equals("null")) voice = "";
+    List<String> cts = s.getOrDefault("colorcts", List.of());
     Map<String, String> device = new HashMap<>();
     PackageSwitch.State breenoState =
         breeno(null).parse(String.join("\n", s.getOrDefault("breeno", List.of())));
     for (String k : new String[] {"role", "wakeup", "structure", "screenshot"})
-      device.put(k, first(s, k, ""));
+      device.put(k, VectorCli.first(s, k, ""));
     Status st = new Status(
         raw,
         google,
@@ -561,7 +586,7 @@ public final class GoogleRepository {
     root.run(
         Shell.guard()
             + Shell.lock("google")
-            + VECTOR_CLI
+            + VectorCli.SHELL_HELPER
             + "[ -f \"$APK\" ] || fail 'Vector is not installed.'\n"
             + "if " + enabledInVector(COLORCTS) + "; then vcli modules disable " + COLORCTS
             + " >/dev/null; fi\n"
@@ -582,6 +607,7 @@ public final class GoogleRepository {
             + " 'Vector did not turn off ColorCTS/MiCTS.'; fi\n"
             + "echo ok\n",
         60);
+    VectorCli.invalidate(root);
     return "Vector is set up for Ember.";
   }
 
@@ -621,42 +647,5 @@ public final class GoogleRepository {
       return CheckResult.unknown("Couldn't read Ember's scope from Vector.");
     return CheckResult.unknown(
         "Ember's scope is set, but the hooks haven't loaded yet. Do a soft reboot.");
-  }
-
-  private static Map<String, List<String>> sections(String out) {
-    Map<String, List<String>> sections = new HashMap<>();
-    List<String> current = null;
-    for (String line : out.split("\n")) {
-      line = line.trim();
-      if (line.startsWith("@@")) sections.put(line.substring(2), current = new ArrayList<>());
-      else if (current != null && !line.isEmpty()) current.add(line);
-    }
-    return sections;
-  }
-
-  private static String first(Map<String, List<String>> s, String key, String def) {
-    List<String> v = s.get(key);
-    return v == null || v.isEmpty() ? def : v.get(0);
-  }
-
-  /** Reads a `vector-cli --json` listing; null unless the CLI reported success. */
-  private static Map<String, String> listing(List<String> lines, String keyField, String valueField) {
-    if (lines == null) return null;
-    String json = String.join("\n", lines);
-    if (!Pattern.compile("\"success\"\\s*:\\s*true").matcher(json).find()) return null;
-    Map<String, String> rows = new HashMap<>();
-    Matcher entry = Pattern.compile("\\{[^{}]*\\}").matcher(json);
-    while (entry.find()) {
-      String key = field(entry.group(), keyField), value = field(entry.group(), valueField);
-      if (key != null && value != null) rows.put(key, value);
-    }
-    return rows;
-  }
-
-  private static String field(String object, String name) {
-    Matcher m =
-        Pattern.compile("\"" + Pattern.quote(name) + "\"\\s*:\\s*(?:\"([^\"]*)\"|([^,}\\s]+))")
-            .matcher(object);
-    return !m.find() ? null : m.group(1) != null ? m.group(1) : m.group(2);
   }
 }

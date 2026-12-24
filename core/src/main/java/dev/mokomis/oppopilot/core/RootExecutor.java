@@ -23,6 +23,13 @@ public final class RootExecutor {
   }
 
   private static final int OUTPUT_LIMIT = 12 * 1024 * 1024;
+  private static final ExecutorService PIPES =
+      Executors.newCachedThreadPool(
+          r -> {
+            Thread t = new Thread(r, "ember-root-pipe");
+            t.setDaemon(true);
+            return t;
+          });
 
   public synchronized String run(String script) throws Exception {
     return run(script, 90, OUTPUT_LIMIT);
@@ -44,9 +51,8 @@ public final class RootExecutor {
     } catch (IOException e) {
       throw new IOException("Enable Ember in KernelSU → Superuser, then reload.", e);
     }
-    ExecutorService pipes = Executors.newFixedThreadPool(2);
     Future<String> output =
-        pipes.submit(
+        PIPES.submit(
             () -> {
               ByteArrayOutputStream bytes = new ByteArrayOutputStream();
               try (InputStream in = process.getInputStream()) {
@@ -61,7 +67,7 @@ public final class RootExecutor {
               return bytes.toString("UTF-8").trim();
             });
     Future<?> input =
-        pipes.submit(
+        PIPES.submit(
             () -> {
               try (OutputStream out = process.getOutputStream()) {
                 out.write((script + "\n").getBytes(StandardCharsets.UTF_8));
@@ -84,6 +90,8 @@ public final class RootExecutor {
       return result;
     } finally {
       process.destroyForcibly();
+      output.cancel(true);
+      input.cancel(true);
       try {
         process.getInputStream().close();
       } catch (IOException ignored) {
@@ -92,7 +100,6 @@ public final class RootExecutor {
         process.getOutputStream().close();
       } catch (IOException ignored) {
       }
-      pipes.shutdownNow();
     }
   }
 }
