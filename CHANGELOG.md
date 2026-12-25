@@ -2,6 +2,11 @@
 
 All notable changes to this fork (`wolfdate25/ember`) of Ember for the OPPO Pad Mini (`OPD2515`, ColorOS 17 / Android 17).
 
+## 1.4.6 (2026-12-26)
+- **Netflix HEVC hardware codec (`features/display`)**: added pure-Java structural DEX scanner (`NetflixHevcDex`) and opt-in hook (`NetflixHevcHook`, `persist.ember.display.netflix_hevc`, default off) that lifts Netflix's server-side `isHevcEnabled()` gate while preserving real `MediaCodecList` verification (`c2.qti.hevc.decoder.secure`) and Widevine L1 (`40625`). Works independently of HDR presets, with no reboot or data clear required, on both permanent and temporary KernelSU root.
+- **Display & Dashboard UI**: added `HEVC hardware codec` status row, Vector HEVC hook log line, and one-click toggle in Display → Netflix HDR10 / Dolby Vision & HEVC card plus live Dashboard status summary.
+- **Tested-build metadata**: narrowed `Firmware.TESTED_BUILDS` / `SetupChecklist` / `README` / `module.prop` to `OPD2515_17.0.1.201(CN01)` only (matching what is empirically verified on this fork).
+
 ## 1.4.5 (2026-12-25)
 - **Apps UX**: promoted `KoreanMatcher` to `:core` for Hangul Choseong search (`ㄴㅍ`, etc.) in the Apps page, and replaced the single toggle with filter chips (`All` / `Customized` / `Refresh` / `Stylus` / `Audio`).
 - **Dashboard summaries & filter**: added live status summaries for Netflix HDR, System Font, Global Search, and LHDC allowlist, plus an `Active only` filter switch.

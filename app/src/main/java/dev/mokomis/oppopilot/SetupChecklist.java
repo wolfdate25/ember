@@ -97,11 +97,11 @@ final class SetupChecklist {
             "Every fix runs on ColorOS 17. Only the custom Wi-Fi driver is tied to one build: its"
                 + " patch is matched to that build's driver. On another build Ember works out the"
                 + " patch from your own driver, and skips it if the driver's shape has changed.",
-            "Tested builds: "
+            "Tested build: "
                 + Firmware.testedBuildsText()
                 + ".\n"
-                + "On another ColorOS 17 build everything else still runs; only the Wi-Fi driver is"
-                + " unverified. This item is informational, so you can proceed.",
+                + "Other ColorOS 17 builds (such as 17.0.0.103) have not been tested on this fork."
+                + " This item is informational, so you can proceed.",
             null,
             null,
             null,

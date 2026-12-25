@@ -1,9 +1,9 @@
 id=dev.mokomis.oppopilot
 name=Ember
-version=v1.2.7
-versionCode=12
+version=v1.4.6
+versionCode=22
 author=OPD2515 community test
-description=OPD2515 on ColorOS 17 (OPD2515_17.0.0.103): per-app refresh rate (System Framework), audio volume hooks — finer media volume and disabling the Volume-Up key (System Framework) — and Google integrations — Circle to Search, Hey Google, power-button assistant, Google app protection (System Framework, System UI, System Launcher, Google).
+description=OPD2515 on ColorOS 17 (OPD2515_17.0.1.201): per-app refresh rate (System Framework), audio volume hooks — finer media volume and disabling the Volume-Up key (System Framework) — and Google integrations — Circle to Search, Hey Google, power-button assistant, Google app protection (System Framework, System UI, System Launcher, Google).
 minApiVersion=102
 targetApiVersion=102
 staticScope=true

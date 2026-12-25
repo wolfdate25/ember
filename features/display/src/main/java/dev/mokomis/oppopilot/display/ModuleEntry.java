@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.mokomis.oppopilot.display;
 
+import android.content.pm.ApplicationInfo;
 import android.util.Log;
 import dev.mokomis.oppopilot.core.HookSupport;
 import io.github.libxposed.api.XposedInterface;
@@ -46,14 +47,12 @@ public final class ModuleEntry extends XposedModule {
     }
     String raw = HookSupport.getProp(NetflixHdrSettings.PROP);
     NetflixHdrSettings.Profile profile = NetflixHdrSettings.profileFor(raw);
-    if (profile == null) {
-      note(Log.INFO, "Netflix HDR spoof off", null);
+    boolean hevc = NetflixHdrSettings.hevcEnabled(HookSupport.getProp(NetflixHdrSettings.HEVC_PROP));
+    if (profile == null && !hevc) {
+      note(Log.INFO, "Netflix HDR/HEVC hooks off", null);
       return;
     }
-    NetflixSpoof.install(
-        this,
-        param.getClassLoader(),
-        profile,
+    NetflixSpoof.Logger logger =
         new NetflixSpoof.Logger() {
           @Override
           public void info(String message) {
@@ -64,7 +63,15 @@ public final class ModuleEntry extends XposedModule {
           public void error(String message, Throwable t) {
             note(Log.ERROR, message, t);
           }
-        });
+        };
+    if (profile != null) {
+      NetflixSpoof.install(this, param.getClassLoader(), profile, logger);
+    }
+    if (hevc) {
+      ApplicationInfo info = param.getApplicationInfo();
+      String sourceDir = info == null ? null : info.sourceDir;
+      NetflixHevcHook.install(this, param.getClassLoader(), sourceDir, logger);
+    }
   }
 
   private synchronized void installHook(ClassLoader loader) {

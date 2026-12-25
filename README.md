@@ -2,16 +2,16 @@
 
 **One root app that fixes what holds the OPPO Pad Mini (OPD2515) back on ColorOS 17 China ROM — supporting both permanent KernelSU root (`init_boot` patched) and temporary KernelSU root (Shark-en / TimerRoot late-load).**
 
-> **For ColorOS 17 (Android 17) on the OPPO Pad Mini (OPD2515).** This fork (`wolfdate25/ember`, descended from [Mokomis/ember](https://github.com/Mokomis/ember) and [okpossibility-oss/ember](https://github.com/okpossibility-oss/ember)) adds ColorOS 17.0.1 Circle to Search & corner-swipe assistant, built-in Spotlight Quick Search (with Korean Choseong search), Netflix HDR10/Dolby Vision per-app spoof, safe bind-mount System Font changer with cold-boot boot-loop protection, per-app low-latency stylus optimization, HeyTap Theme Store structural DEX hooks, ColorOS `boot_monitor` protection across soft reboots, LHDC allowlist, finer media volume, and a Volume-Up suppressor. Tested builds: **`OPD2515_17.0.0.103(CN01)`** and **`OPD2515_17.0.1.201(CN01)`** (other ColorOS 17 builds still run; the Wi-Fi driver patch is derived dynamically from your own stock driver and skipped untouched if its shape changes).
+> **For ColorOS 17 (Android 17) on the OPPO Pad Mini (OPD2515).** This fork (`wolfdate25/ember`, descended from [Mokomis/ember](https://github.com/Mokomis/ember) and [okpossibility-oss/ember](https://github.com/okpossibility-oss/ember)) adds ColorOS 17.0.1 Circle to Search & corner-swipe assistant, built-in Spotlight Quick Search (with Korean Choseong search), Netflix HDR10/Dolby Vision per-app spoof & optional HEVC hardware codec hook, safe bind-mount System Font changer with cold-boot boot-loop protection, per-app low-latency stylus optimization, HeyTap Theme Store structural DEX hooks, ColorOS `boot_monitor` protection across soft reboots, LHDC allowlist, finer media volume, and a Volume-Up suppressor. Tested build: **`OPD2515_17.0.1.201(CN01)`** only (other ColorOS 17 builds are untested; the Wi-Fi driver patch is derived dynamically from your own stock driver and skipped untouched if its shape changes).
 
-**Version 1.4.5** · [Releases](https://github.com/wolfdate25/ember/releases/latest) · [Changelog](CHANGELOG.md) · [What was tested](docs/VERIFICATION.md) · [Recovery](docs/RECOVERY.md)
+**Version 1.4.6** · [Releases](https://github.com/wolfdate25/ember/releases/latest) · [Changelog](CHANGELOG.md) · [What was tested](docs/VERIFICATION.md) · [Recovery](docs/RECOVERY.md)
 
 Release APKs from this fork are signed with certificate (SHA-256): `AF:39:8B:D3:63:C0:FF:C3:F4:81:E4:33:B7:EA:BC:59:C8:B1:E2:14:E3:B9:CD:49:E7:CA:C3:87:74:81:CA:A7`. Check with `apksigner verify --print-certs Ember-1.4.5.apk`.
 
 **Installing:** this fork is signed with a different key from upstream releases, so Android won't install it over upstream APKs. Uninstall the old Ember first if switching forks (root grant, Vector scope and history reset, while `/data/adb/oppopilot` helpers and device properties are preserved).
 
 **Requirements and Install steps:**
-1. OPPO Pad Mini (`OPD2515`) on ColorOS 17 / Android 17 (tested on `17.0.0.103(CN01)` and `17.0.1.201(CN01)`).
+1. OPPO Pad Mini (`OPD2515`) on ColorOS 17 / Android 17 (tested only on `17.0.1.201(CN01)`).
 2. KernelSU (`v3.3.1` recommended for `ksud` UAPI alignment) via either:
    - **Permanent root** (`init_boot` patched with KernelSU LKM — `RootMode` detects `late_load: false`), or
    - **Temporary root** (Shark-en / TimerRoot late-load — `RootMode` detects `late_load: true`, soft reboot only).
@@ -79,7 +79,7 @@ Every fix is optional and off until you turn it on. In the app, each one explain
 
 ## What you need
 
-- An OPPO Pad Mini (OPD2515) on firmware **OPD2515_17.0.0.103(CN01)** (ColorOS 17, Android 17, kernel `6.12.69-android16-6-g242e1a07f878-ab15865446-4k`). Other builds: the Wi-Fi driver patch refuses to install and the other fixes are untested.
+- An OPPO Pad Mini (OPD2515) on firmware **OPD2515_17.0.1.201(CN01)** (ColorOS 17, Android 17, kernel `6.12.69-android16-6-g5fd39602326e-ab16372235-4k`). Other builds are untested and unsupported.
 - Root with [KernelSU](https://kernelsu.org), which means an unlocked bootloader. Other root solutions aren't supported.
 - For per-app refresh rates only: [Zygisk Next](https://github.com/Dr-TSNG/ZygiskNext) and [Vector](https://github.com/JingMatrix/Vector).
 
@@ -139,7 +139,7 @@ Boot helpers are root-owned files under `/data/adb/oppopilot` and `/data/adb/ser
 
 ## Firmware
 
-Ember accepts any ColorOS 17 on Android 17 (ColorOS 16 was dropped: the Wi-Fi driver patch, thermal command and hooks are built for ColorOS 17). It is not pinned to one build — the Wi-Fi driver patch is derived from your own driver at install time and refuses, untouched, if that driver's shape has changed. It has been tested only on OPD2515_17.0.0.103(CN01) with the kernel above; newer exploitable ColorOS 17 builds are expected to work too. A feature that hooks an OPPO internal class or method (most likely the per-app refresh hook) may silently stop working if a newer build renames it; the setup checklist and each feature's status show what attached. `scripts/find-wifi-offsets.py` is the standalone copy of the in-app Wi-Fi offset finder, for inspecting a new build's driver by hand.
+Ember accepts any ColorOS 17 on Android 17 (ColorOS 16 was dropped: the Wi-Fi driver patch, thermal command and hooks are built for ColorOS 17). It is not pinned to one build — the Wi-Fi driver patch is derived from your own driver at install time and refuses, untouched, if that driver's shape has changed. It has been tested only on OPD2515_17.0.1.201(CN01) with the kernel above; other builds are untested. A feature that hooks an OPPO internal class or method (most likely the per-app refresh hook) may silently stop working if a newer build renames it; the setup checklist and each feature's status show what attached. `scripts/find-wifi-offsets.py` is the standalone copy of the in-app Wi-Fi offset finder, for inspecting a new build's driver by hand.
 
 ## Build and checks
 

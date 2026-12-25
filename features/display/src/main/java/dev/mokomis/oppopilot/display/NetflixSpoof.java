@@ -69,6 +69,8 @@ final class NetflixSpoof {
     }
 
     // 2. Direct SystemProperties.get reads of ro.product.* / ro.build.product inside Netflix.
+    //    Stock ro.netflix.bsp_rev is intentionally left untouched so it matches the hardware
+    //    Widevine TEE systemId (spoofing a mismatched BSP downgrades Netflix to Widevine L3).
     try {
       Map<String, String> props = new HashMap<>();
       for (String part :

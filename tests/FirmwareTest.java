@@ -57,13 +57,15 @@ public final class FirmwareTest {
       check((shell(Firmware.shellTest(), sdk, rom) == 0) == want, "root shell rule " + label);
       check((shell(bootGate, sdk, rom) == 0) == want, "GPU boot helper " + label);
     }
-    check(Firmware.testedBuild("OPD2515_17.0.0.103(CN01)", Firmware.TESTED_KERNEL), "tested build 103");
     check(
-        Firmware.testedBuild(
-            "OPD2515_17.0.1.201(CN01)",
-            "6.12.69-android16-6-g5fd39602326e-ab16372235-4k"),
+        Firmware.testedBuild("OPD2515_17.0.1.201(CN01)", Firmware.TESTED_KERNEL),
         "tested build 201");
-    check(!Firmware.testedBuild("OPD2515_17.0.1.201(CN01)", Firmware.TESTED_KERNEL), "mismatched build/kernel");
+    check(
+        !Firmware.testedBuild(
+            "OPD2515_17.0.0.103(CN01)",
+            "6.12.69-android16-6-g242e1a07f878-ab15865446-4k"),
+        "untested build 103 rejected");
+    check(!Firmware.testedBuild("OPD2515_17.0.0.103(CN01)", Firmware.TESTED_KERNEL), "103 build rejected");
     check(!Firmware.testedBuild("OPD2515_17.0.0.104(CN01)", Firmware.TESTED_KERNEL), "other build");
     check(!Firmware.testedBuild(Firmware.TESTED_BUILD, "6.12.70-android16"), "other kernel");
     check(Firmware.colorOsMajor("V17.0.0") == 17 && Firmware.colorOsMajor(null) == -1, "parse");

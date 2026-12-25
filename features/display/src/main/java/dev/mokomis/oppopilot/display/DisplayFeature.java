@@ -31,21 +31,21 @@ public final class DisplayFeature implements Feature {
   public static final Fix NETFLIX_HDR =
       new Fix(
           "display.netflix_hdr",
-          "Netflix HDR10 / Dolby Vision",
-          "The panel and codecs support Dolby Vision and HDR10, but Netflix omits HDR for the"
-              + " China OPD2515 model.",
+          "Netflix HDR10 / Dolby Vision & HEVC",
+          "OPD2515 has a 1600-nit HDR panel and secure HEVC/DV decoders, but Netflix omits HDR"
+              + " flags and disables the HEVC hardware codec gate.",
           "OPPO Pad Mini (OPD2515) has Widevine L1 on a locked bootloader, a 1600-nit HDR10/Dolby"
-              + " Vision panel, and hardware HEVC/Dolby Vision decoders, yet Netflix's server"
-              + " deviceConfig omits HDR flags because OPD2515 is not on Netflix's HDR whitelist.",
-          "Inside Netflix's process only (through Vector), Ember overrides Build and ro.product.*"
-              + " identity fields to a Netflix HDR-certified model while leaving the real hardware"
-              + " Widevine L1 TEE session untouched. Takes effect on the next Netflix launch—no"
-              + " reboot needed.",
+              + " Vision panel, and hardware c2.qti.hevc.decoder.secure / c2.qti.dv.decoder.secure"
+              + " decoders. Netflix omits HDR flags for the China OPD2515 model and keeps its"
+              + " server-side isHevcEnabled gate off even when HDR10 - HEVC is active.",
+          "Inside Netflix's process only (through Vector), Ember can override Build/ro.product.*"
+              + " identity fields to a Netflix HDR-certified model and independently enable"
+              + " Netflix's HEVC hardware codec gate via structural DEX resolution while leaving"
+              + " Widevine L1 and real MediaCodec checks untouched. No reboot needed.",
           "Requires Widevine L1 (keep the bootloader locked) and Netflix in Ember's Vector scope."
-              + " After switching presets, clear Netflix app data and sign in again so Netflix"
-              + " requests a fresh ESN and deviceConfig. Server acceptance depends on how Netflix"
-              + " pairs the spoofed model with this device's Widevine systemId; if Widevine drops"
-              + " or playback fails, switch back to Off and clear Netflix data.");
+              + " The HEVC hardware codec toggle works with or without an HDR preset and requires"
+              + " no sign-out or data clear. Switching HDR presets may require clearing Netflix app"
+              + " data so Netflix requests a fresh ESN and deviceConfig.");
 
   public static final Fix SYSTEM_FONT =
       new Fix(
@@ -75,7 +75,7 @@ public final class DisplayFeature implements Feature {
   }
 
   public String description() {
-    return "Per-app refresh rate, Netflix HDR identity, system font and animation speed.";
+    return "Per-app refresh rate, Netflix HDR & HEVC, system font and animation speed.";
   }
 
   public int icon() {
@@ -137,12 +137,33 @@ public final class DisplayFeature implements Feature {
   }
 
   public List<DashboardControl> dashboard(Context c, FeatureHost h) throws Exception {
-    String rawPreset =
+    String netflixProps =
         h.root()
-            .run(Shell.guard() + "getprop " + NetflixHdrSettings.PROP + " 2>/dev/null || true\n")
-            .trim();
-    String presetId = NetflixHdrSettings.normalize(rawPreset);
-    boolean netflixOn = !NetflixHdrSettings.OFF.equals(presetId);
+            .run(
+                Shell.guard()
+                    + "getprop "
+                    + NetflixHdrSettings.PROP
+                    + " 2>/dev/null || true\n"
+                    + "echo '@@hevc'\n"
+                    + "getprop "
+                    + NetflixHdrSettings.HEVC_PROP
+                    + " 2>/dev/null || true\n");
+    String[] netflixParts = netflixProps.split("@@hevc", 2);
+    String presetId = NetflixHdrSettings.normalize(netflixParts[0]);
+    boolean presetOn = !NetflixHdrSettings.OFF.equals(presetId);
+    boolean hevcOn = netflixParts.length > 1 && NetflixHdrSettings.hevcEnabled(netflixParts[1]);
+    boolean netflixOn = presetOn || hevcOn;
+    String netflixDetail =
+        (presetOn
+                ? "Spoofing as " + NetflixHdrSettings.labelFor(presetId)
+                : "Stock OPD2515 identity")
+            + (hevcOn ? " · HEVC HW codec ON" : "");
+    String netflixStatus =
+        presetOn && hevcOn
+            ? "HDR preset + HEVC active"
+            : presetOn
+                ? "HDR preset active"
+                : hevcOn ? "HEVC HW codec active" : "Off";
 
     SystemFontRepository.Status font =
         new SystemFontRepository(h.root(), new AndroidAssets(c)).read();
@@ -171,11 +192,9 @@ public final class DisplayFeature implements Feature {
                 "Per-app refresh rate", "Adaptive, 60, 120 or 144 Hz, chosen per app.", "apps")
             .fixes(REFRESH),
         new DashboardControl(
-                "Netflix HDR",
-                netflixOn
-                    ? "Spoofing as " + NetflixHdrSettings.labelFor(presetId) + " inside Netflix"
-                    : "Stock OPD2515 identity inside Netflix",
-                netflixOn ? "Preset active (configure on Display page)" : "Off",
+                "Netflix HDR & HEVC",
+                netflixDetail,
+                netflixStatus,
                 netflixOn,
                 "display",
                 "",
@@ -200,6 +219,11 @@ public final class DisplayFeature implements Feature {
         "Active preset",
         st.enabled() ? Boolean.TRUE : null,
         NetflixHdrSettings.labelFor(st.presetId));
+    Views.statusRow(
+        box,
+        "HEVC hardware codec",
+        st.hevcEnabled ? Boolean.TRUE : null,
+        st.hevcEnabled ? "Enabled (c2.qti.hevc.decoder.secure)" : "Off (Netflix default)");
     Views.statusRow(
         box,
         "Netflix app",
@@ -231,7 +255,8 @@ public final class DisplayFeature implements Feature {
             ? "Not read yet"
             : st.hasHdrFlag() ? "Present in deviceConfig" : "Absent in deviceConfig");
     if (!st.esnPrefix.isEmpty()) Views.caption(box, "Observed ESN: " + st.esnPrefix);
-    if (!st.lastHookLine.isEmpty()) Views.caption(box, "Vector log: " + st.lastHookLine);
+    if (!st.lastHookLine.isEmpty()) Views.caption(box, "Vector HDR log: " + st.lastHookLine);
+    if (!st.lastHevcHookLine.isEmpty()) Views.caption(box, "Vector HEVC log: " + st.lastHevcHookLine);
 
     if (st.netflixInstalled && !st.vectorReady()) {
       Views.primaryButton(
@@ -245,6 +270,29 @@ public final class DisplayFeature implements Feature {
                     h.message(msg);
                     reload.run();
                   }));
+    }
+
+    Views.heading(box, "HEVC hardware codec");
+    Views.caption(
+        box,
+        "Lifts Netflix's server-side isHevcEnabled gate so OPD2515's secure HEVC Main10 decoder"
+            + " appears in Supported Hardware Codecs and HEVC playback profiles. Works with or"
+            + " without an HDR preset; no reboot or data clear needed.");
+    LinearLayout hevcRow = Views.actions(box);
+    boolean nextHevc = !st.hevcEnabled;
+    Runnable toggleHevc =
+        () ->
+            h.task(
+                nextHevc ? "Enabling Netflix HEVC" : "Disabling Netflix HEVC",
+                () -> repo.setHevcEnabled(nextHevc),
+                msg -> {
+                  h.message(msg);
+                  reload.run();
+                });
+    if (st.hevcEnabled) {
+      Views.button(hevcRow, "Disable HEVC hardware codec", toggleHevc);
+    } else {
+      Views.primaryButton(hevcRow, "Enable HEVC hardware codec", toggleHevc);
     }
 
     Views.heading(box, "Device preset");

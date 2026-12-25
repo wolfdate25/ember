@@ -22,6 +22,7 @@ public final class NetflixHdrRepository {
 
   public static final class Status {
     public final String presetId;
+    public final boolean hevcEnabled;
     public final boolean netflixInstalled;
     /** Vector's state for Ember ("enabled", "disabled", "absent"), or null when unreadable. */
     public final String emberModule;
@@ -29,6 +30,8 @@ public final class NetflixHdrRepository {
     public final Boolean inVectorScope;
     /** Last "Netflix HDR spoof active: ..." line from Vector's log, or empty. */
     public final String lastHookLine;
+    /** Last "Netflix HEVC ..." line from Vector's log, or empty. */
+    public final String lastHevcHookLine;
     /** Widevine provider from Netflix prefs (e.g. WIDEVINE_L1), or empty. */
     public final String cryptoProvider;
     /** Widevine systemId from Netflix prefs (e.g. 40625), or empty. */
@@ -40,19 +43,23 @@ public final class NetflixHdrRepository {
 
     Status(
         String presetId,
+        boolean hevcEnabled,
         boolean netflixInstalled,
         String emberModule,
         Boolean inVectorScope,
         String lastHookLine,
+        String lastHevcHookLine,
         String cryptoProvider,
         String systemId,
         String esnPrefix,
         String deviceConfig) {
       this.presetId = presetId;
+      this.hevcEnabled = hevcEnabled;
       this.netflixInstalled = netflixInstalled;
       this.emberModule = emberModule;
       this.inVectorScope = inVectorScope;
       this.lastHookLine = lastHookLine;
+      this.lastHevcHookLine = lastHevcHookLine;
       this.cryptoProvider = cryptoProvider;
       this.systemId = systemId;
       this.esnPrefix = esnPrefix;
@@ -61,6 +68,10 @@ public final class NetflixHdrRepository {
 
     public boolean enabled() {
       return !NetflixHdrSettings.OFF.equals(presetId);
+    }
+
+    public boolean anyEnabled() {
+      return enabled() || hevcEnabled;
     }
 
     public boolean widevineL1() {
@@ -87,6 +98,10 @@ public final class NetflixHdrRepository {
                   + "getprop "
                   + NetflixHdrSettings.PROP
                   + "\n"
+                  + "echo @@hevc\n"
+                  + "getprop "
+                  + NetflixHdrSettings.HEVC_PROP
+                  + "\n"
                   + "echo @@installed\n"
                   + "if pm list packages "
                   + NETFLIX
@@ -101,7 +116,10 @@ public final class NetflixHdrRepository {
                   + PREFS
                   + " || true\n"
                   + "fi\n");
-      return parseWithVector(out, snap.emberModule(), snap.inScope(NETFLIX), snap.tailLogContaining("Netflix HDR spoof", 5));
+      List<String> combinedLogs = new ArrayList<>();
+      combinedLogs.addAll(snap.tailLogContaining("Netflix HDR spoof", 5));
+      combinedLogs.addAll(snap.tailLogContaining("Netflix HEVC", 5));
+      return parseWithVector(out, snap.emberModule(), snap.inScope(NETFLIX), combinedLogs);
     }
     return parse(
         root.run(
@@ -110,6 +128,10 @@ public final class NetflixHdrRepository {
                 + "echo @@prop\n"
                 + "getprop "
                 + NetflixHdrSettings.PROP
+                + "\n"
+                + "echo @@hevc\n"
+                + "getprop "
+                + NetflixHdrSettings.HEVC_PROP
                 + "\n"
                 + "echo @@installed\n"
                 + "if pm list packages "
@@ -124,7 +146,7 @@ public final class NetflixHdrRepository {
                 + EMBER
                 + "\n"
                 + "echo @@log\n"
-                + "vcli log cat | grep -F 'Netflix HDR spoof' | tail -n 5 || true\n"
+                + "vcli log cat | grep -E 'Netflix (HDR spoof|HEVC)' | tail -n 10 || true\n"
                 + "echo @@prefs\n"
                 + "if [ -f "
                 + PREFS
@@ -152,14 +174,21 @@ public final class NetflixHdrRepository {
   private static Status parseSections(
       Map<String, List<String>> s, String ember, Boolean inScope, List<String> logLines) {
     String presetId = NetflixHdrSettings.normalize(VectorCli.first(s, "prop", ""));
+    boolean hevcEnabled = NetflixHdrSettings.hevcEnabled(VectorCli.first(s, "hevc", ""));
     boolean installed = "yes".equals(VectorCli.first(s, "installed", "no"));
     String lastHook = "";
+    String lastHevcHook = "";
     for (int i = logLines.size() - 1; i >= 0; i--) {
-      int idx = logLines.get(i).indexOf("Netflix HDR spoof");
-      if (idx >= 0) {
-        lastHook = logLines.get(i).substring(idx).trim();
-        break;
+      String line = logLines.get(i);
+      if (lastHook.isEmpty()) {
+        int idx = line.indexOf("Netflix HDR spoof");
+        if (idx >= 0) lastHook = line.substring(idx).trim();
       }
+      if (lastHevcHook.isEmpty()) {
+        int idx = line.indexOf("Netflix HEVC");
+        if (idx >= 0) lastHevcHook = line.substring(idx).trim();
+      }
+      if (!lastHook.isEmpty() && !lastHevcHook.isEmpty()) break;
     }
     String crypto = "", sysId = "", esnPrefix = "", devCfg = "";
     for (String line : s.getOrDefault("prefs", Collections.emptyList())) {
@@ -172,7 +201,18 @@ public final class NetflixHdrRepository {
       val = xmlStringValue(line, "deviceConfig");
       if (val != null) devCfg = val.replace("&quot;", "\"");
     }
-    return new Status(presetId, installed, ember, inScope, lastHook, crypto, sysId, esnPrefix, devCfg);
+    return new Status(
+        presetId,
+        hevcEnabled,
+        installed,
+        ember,
+        inScope,
+        lastHook,
+        lastHevcHook,
+        crypto,
+        sysId,
+        esnPrefix,
+        devCfg);
   }
 
   /** Keeps only the non-unique ESN prefix (up through model and systemId), dropping the device hash. */
@@ -219,6 +259,33 @@ public final class NetflixHdrRepository {
         : "Saved "
             + NetflixHdrSettings.labelFor(presetId)
             + " and stopped Netflix. Clear Netflix data if HDR doesn't refresh.";
+  }
+
+  /**
+   * Enables or disables the Netflix HEVC hardware-codec override, verifies readback, rolls back on
+   * mismatch, and force-stops Netflix so the next launch applies it (no reboot or data clear).
+   */
+  public String setHevcEnabled(boolean enabled) throws Exception {
+    String value = enabled ? "1" : "";
+    root.run(
+        Shell.guard()
+            + Shell.lock("display")
+            + "K="
+            + NetflixHdrSettings.HEVC_PROP
+            + "\nold=$(getprop \"$K\")\n"
+            + "setprop \"$K\" "
+            + Shell.quote(value)
+            + "\n[ \"$(getprop \"$K\")\" = "
+            + Shell.quote(value)
+            + " ] || { setprop \"$K\" \"$old\"; fail 'Could not save Netflix HEVC setting.'; }\n"
+            + "am force-stop "
+            + NETFLIX
+            + " 2>/dev/null || true\n"
+            + "echo saved\n");
+    return enabled
+        ? "Netflix HEVC hardware codec enabled and Netflix stopped. Open Netflix to verify Playback"
+            + " Specification (no reboot or sign-out needed)."
+        : "Netflix HEVC hardware codec override turned off and Netflix stopped.";
   }
 
   /**

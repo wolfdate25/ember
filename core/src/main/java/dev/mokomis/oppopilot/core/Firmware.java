@@ -23,17 +23,15 @@ public final class Firmware {
   public static final String SUPPORTED_TEXT = "ColorOS 17 on Android 17";
 
   /**
-   * Tested firmware builds and kernels. Every fix runs on any ColorOS 17 build; the custom Wi-Fi
-   * driver is derived per build from the tablet's own driver (see WifiDriverPatch) and skipped if
-   * its shape has changed. Other builds are otherwise untested.
+   * Tested firmware build and kernel. Only {@code OPD2515_17.0.1.201(CN01)} has been empirically
+   * verified on this fork; older builds such as {@code 17.0.0.103} are untested and excluded.
    */
-  public static final String TESTED_BUILD = "OPD2515_17.0.0.103(CN01)";
+  public static final String TESTED_BUILD = "OPD2515_17.0.1.201(CN01)";
 
-  public static final String TESTED_KERNEL = "6.12.69-android16-6-g242e1a07f878-ab15865446-4k";
+  public static final String TESTED_KERNEL = "6.12.69-android16-6-g5fd39602326e-ab16372235-4k";
 
   private static final String[][] TESTED_BUILDS = {
     {TESTED_BUILD, TESTED_KERNEL},
-    {"OPD2515_17.0.1.201(CN01)", "6.12.69-android16-6-g5fd39602326e-ab16372235-4k"},
   };
 
   /** Comma-separated display IDs of tested builds. */

@@ -13,6 +13,7 @@ public final class NetflixHdrSettings {
   private NetflixHdrSettings() {}
 
   public static final String PROP = "persist.ember.display.netflix_hdr";
+  public static final String HEVC_PROP = "persist.ember.display.netflix_hevc";
   public static final String NETFLIX_PACKAGE = "com.netflix.mediaclient";
   public static final String OFF = "off";
 
@@ -137,5 +138,12 @@ public final class NetflixHdrSettings {
   public static String labelFor(String raw) {
     Profile p = profileFor(raw);
     return p == null ? "Off (stock OPD2515)" : p.label;
+  }
+
+  /** Whether the optional Netflix HEVC hardware-codec override is enabled. Defaults to off. */
+  public static boolean hevcEnabled(String raw) {
+    if (raw == null) return false;
+    String s = raw.trim();
+    return "1".equals(s) || "true".equalsIgnoreCase(s);
   }
 }
