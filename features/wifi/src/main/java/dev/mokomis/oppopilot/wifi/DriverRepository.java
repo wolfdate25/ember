@@ -120,12 +120,9 @@ public final class DriverRepository {
   }
 
   private String owned() {
-    return "[ -f \"$W/ready\" ] || fail 'Install/adopt the backend first'\n[ -f "
-        + BOOT
-        + " ] && [ \"$(sha "
-        + BOOT
-        + ")\" = \"$(cat \"$W/boot.sha\")\" ] || fail 'Boot helper changed externally; refusing"
-        + " overwrite'\n";
+    return "[ -f \"$W/ready\" ] || fail 'Install/adopt the backend first'\n"
+        + BootHook.requireOwnedSha(
+            BOOT, W + "/boot.sha", "Boot helper changed externally; refusing overwrite");
   }
 
   /** Stage an app-version update without resetting choices, baselines, or the running driver. */

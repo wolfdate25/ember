@@ -23,10 +23,10 @@ public final class LhdcTest {
     Files.writeString(src, stock);
     if (prefixes != null) Files.writeString(state.resolve("prefixes"), prefixes);
     Path mounts = Files.writeString(dir.resolve("mounts"), "");
-    ProcessBuilder pb = new ProcessBuilder("sh", SCRIPT.toString());
-    pb.environment().put("LHDC_SRC", src.toString());
-    pb.environment().put("LHDC_DIR", state.toString());
-    pb.environment().put("LHDC_MOUNTS", mounts.toString());
+    ProcessBuilder pb = new ProcessBuilder("sh", SCRIPT.toString().replace('\\', '/'));
+    pb.environment().put("LHDC_SRC", src.toString().replace('\\', '/'));
+    pb.environment().put("LHDC_DIR", state.toString().replace('\\', '/'));
+    pb.environment().put("LHDC_MOUNTS", mounts.toString().replace('\\', '/'));
     pb.environment().put("LHDC_DRY", "1");
     pb.redirectErrorStream(true);
     Process p = pb.start();
@@ -75,9 +75,10 @@ public final class LhdcTest {
     check(!LhdcRepository.parse("@@mount\nother\n@@helper\npresent\n@@status\nactive x\n").active(),
         "another tool's mount is not ours");
 
-    // Bind ownership comes from mountinfo's source path, including a deleted module's file.
+    // Bind ownership comes from mountinfo's source path, including staged path and deleted module.
     String[][] binds = {
       {"", "none"},
+      {"/format_unclear/bt_interop/bt_interop_iot_list.conf", "ours"},
       {"/adb/oppopilot/lhdc/bt_interop_iot_list.conf", "ours"},
       {"/adb/modules/lhdc_allowlist/bt_interop_iot_list.conf//deleted", "module"},
       {"/adb/modules/other_tool/bt_interop_iot_list.conf", "other"},
@@ -89,8 +90,12 @@ public final class LhdcTest {
           "1 2 254:44 /x /data rw - f2fs /dev/x rw\n"
               + (b[0].isEmpty() ? "" : "463 27 254:44 " + b[0] + " " + LhdcRepository.SRC + " rw shared:54 - f2fs /dev/block/dm-44 rw\n"));
       String snippet =
-          LhdcRepository.BIND.replace("/proc/1/mountinfo", info.toString()) + "echo \"$bind\"\n";
-      Process p = new ProcessBuilder("sh", "-c", snippet).redirectErrorStream(true).start();
+          LhdcRepository.BIND.replace("/proc/1/mountinfo", info.toString().replace('\\', '/'))
+              + "echo \"$bind\"\n";
+      Process p = new ProcessBuilder("sh").redirectErrorStream(true).start();
+      try (java.io.OutputStream os = p.getOutputStream()) {
+        os.write(snippet.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      }
       String got = new String(p.getInputStream().readAllBytes()).trim();
       check(p.waitFor() == 0 && got.equals(b[1]), "bind " + b[0] + " → " + got);
     }
@@ -124,10 +129,44 @@ public final class LhdcTest {
               + (present ? "/dev/block/dm-44 " + LhdcRepository.SRC + " f2fs rw 0 0\n" : ""));
       String snippet =
           "S=" + LhdcRepository.SRC + "\n"
-              + LhdcRepository.MOUNTED.replace("/proc/1/mounts", mounts.toString())
+              + LhdcRepository.MOUNTED.replace("/proc/1/mounts", mounts.toString().replace('\\', '/'))
               + "mounted_in_init\n";
-      int rc = new ProcessBuilder("sh", "-c", snippet).start().waitFor();
+      Process p = new ProcessBuilder("sh").redirectErrorStream(true).start();
+      try (java.io.OutputStream os = p.getOutputStream()) {
+        os.write(snippet.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      }
+      p.getInputStream().readAllBytes();
+      int rc = p.waitFor();
       check((rc == 0) == present, "mount readback, present=" + present);
+    }
+
+    // Boot-loop tripwire in lhdc.sh: first `boot` writes boot-pending, second `boot` disables hooks.
+    Path bootDir = Files.createTempDirectory("lhdc-boot");
+    Path bootSrc = bootDir.resolve("stock.conf");
+    Path bootState = Files.createDirectory(bootDir.resolve("state"));
+    Path bootPostFs = bootDir.resolve("oppopilot-lhdc.sh");
+    Path bootSvc = bootDir.resolve("oppopilot-lhdc-svc.sh");
+    Files.writeString(bootSrc, stock);
+    Files.writeString(bootState.resolve("prefixes"), "40:ed:98\n");
+    Files.writeString(bootPostFs, "#!/system/bin/sh\n# OppoPilot managed lhdc-v1\n");
+    Files.writeString(bootSvc, "#!/system/bin/sh\n# OppoPilot managed lhdc-v1\n");
+    for (int attempt = 1; attempt <= 2; attempt++) {
+      ProcessBuilder pb = new ProcessBuilder("sh", SCRIPT.toString().replace('\\', '/'), "boot");
+      pb.environment().put("LHDC_SRC", bootSrc.toString().replace('\\', '/'));
+      pb.environment().put("LHDC_DIR", bootState.toString().replace('\\', '/'));
+      pb.environment().put("LHDC_POST_FS", bootPostFs.toString().replace('\\', '/'));
+      pb.environment().put("LHDC_SERVICE", bootSvc.toString().replace('\\', '/'));
+      pb.environment().put("LHDC_DRY", "1");
+      pb.redirectErrorStream(true);
+      Process p = pb.start();
+      String out = new String(p.getInputStream().readAllBytes());
+      check(p.waitFor() == 0, "lhdc boot attempt " + attempt + " failed: " + out);
+      if (attempt == 1) {
+        check(Files.exists(bootState.resolve("boot-pending")), "first boot writes boot-pending");
+      } else {
+        check(out.contains("skipped-bootloop-guard"), "second boot trips guard: " + out);
+        check(!Files.exists(bootPostFs) && !Files.exists(bootSvc), "tripwire removed Ember hooks");
+      }
     }
 
     // Generated root scripts parse.

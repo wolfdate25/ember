@@ -13,18 +13,13 @@ public final class DisplayRepository {
   }
 
   public Map<String, Integer> read() throws Exception {
-    String out = root.run(Shell.guard() + "getprop | grep '^\\[persist.opdrr\\.' || true\n");
+    String out = root.run(Shell.guard() + PropStore.readPrefixScript("persist.opdrr."));
     Map<String, Integer> result = new HashMap<>();
-    for (String line : out.split("\n")) {
-      int end = line.indexOf(']');
-      int value = line.lastIndexOf('[');
-      if (end > 0 && value > end)
-        try {
-          result.put(
-              line.substring(1, end),
-              Integer.parseInt(line.substring(value + 1, line.length() - 1)));
-        } catch (NumberFormatException ignored) {
-        }
+    for (Map.Entry<String, String> e : PropStore.parseGetprop(out).entrySet()) {
+      try {
+        result.put(e.getKey(), Integer.parseInt(e.getValue()));
+      } catch (NumberFormatException ignored) {
+      }
     }
     return result;
   }
@@ -41,19 +36,8 @@ public final class DisplayRepository {
     root.run(
         Shell.guard()
             + Shell.lock("display")
-            + "old=$(getprop "
-            + key
-            + ")\nsetprop "
-            + key
-            + " "
-            + mode
-            + "\n[ \"$(getprop "
-            + key
-            + ")\" = "
-            + mode
-            + " ] || { setprop "
-            + key
-            + " \"$old\"; fail 'Property write failed'; }\nservice call oplusscreenmode 12 s16 "
+            + PropStore.setScript(key, String.valueOf(mode), "Property write failed")
+            + "service call oplusscreenmode 12 s16 "
             + Shell.quote(pkg)
             + " i32 "
             + mode

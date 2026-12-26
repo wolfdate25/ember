@@ -135,6 +135,11 @@ public final class GoogleFeature implements Feature {
     return R.drawable.op_ic_feature_google;
   }
 
+  @Override
+  public boolean supports(Firmware.Variant variant) {
+    return variant == Firmware.Variant.CN;
+  }
+
   public List<Fix> fixes() {
     return Arrays.asList(CTS, GLOBAL_SEARCH, CORNER_ASSIST, HOTWORD, POWER_KEY, GUARD);
   }

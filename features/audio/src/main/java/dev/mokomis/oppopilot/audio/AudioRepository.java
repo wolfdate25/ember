@@ -31,14 +31,7 @@ public final class AudioRepository {
   }
 
   static String guards() {
-    return "set -eu\n"
-        + "[ \"$(id -u)\" = 0 ]\n"
-        + "[ \"$(getprop ro.product.model)\" = OPD2515 ] || { echo 'Only OPD2515 supported';"
-        + " exit 1; }\n"
-        + dev.mokomis.oppopilot.core.Firmware.shellTest()
-        + " || { echo 'Only "
-        + dev.mokomis.oppopilot.core.Firmware.SUPPORTED_TEXT
-        + " supported'; exit 1; }\n"
+    return dev.mokomis.oppopilot.core.Shell.guard()
         + "S="
         + STOCK
         + "\nD="

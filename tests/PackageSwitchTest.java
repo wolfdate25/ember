@@ -25,10 +25,15 @@ public final class PackageSwitchTest {
           + "}\n";
 
   static String run(Path dir, String script) throws Exception {
-    ProcessBuilder pb = new ProcessBuilder("sh", "-c", FAKE_PM + script.replace("/data/adb/oppopilot", dir.toString()));
-    pb.environment().put("STATE", dir.resolve("pm-state").toString());
+    String posixDir = dir.toString().replace('\\', '/');
+    ProcessBuilder pb = new ProcessBuilder("sh");
+    pb.environment().put("STATE", dir.resolve("pm-state").toString().replace('\\', '/'));
     pb.redirectErrorStream(true);
     Process p = pb.start();
+    try (java.io.OutputStream os = p.getOutputStream()) {
+      os.write((FAKE_PM + script.replace("/data/adb/oppopilot", posixDir) + "\n")
+          .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
     String out = new String(p.getInputStream().readAllBytes());
     check(p.waitFor() == 0, "script failed: " + out);
     return out;

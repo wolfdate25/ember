@@ -137,7 +137,7 @@ public final class NetflixHdrSettings {
 
   public static String labelFor(String raw) {
     Profile p = profileFor(raw);
-    return p == null ? "Off (stock OPD2515)" : p.label;
+    return p == null ? "Off (stock)" : p.label;
   }
 
   /** Whether the optional Netflix HEVC hardware-codec override is enabled. Defaults to off. */

@@ -155,7 +155,9 @@ public final class GoogleTest {
     String soft = Shell.softReboot("Use KernelSU.");
     syntaxOnly().run(soft);
     check(!soft.matches("(?s).*\\breboot\\s*(\\n|$).*"), "no plain reboot command");
-    check(soft.contains("ksud soft-reboot"), "soft reboot only");
+    check(
+        soft.contains("exec \"$KSUD\" soft-reboot") && soft.contains("/data/adb/ksud"),
+        "soft reboot only");
     check(soft.contains("pidof vectord"), "cleans up stale vectord via pidof before soft reboot");
     check(!soft.contains("pkill -9 -f"), "never uses pkill -f inside sh -c (would match itself)");
     check(soft.contains("ASH_STANDALONE=1"), "emulates soft reboot under BusyBox standalone when ksud UAPI mismatches");

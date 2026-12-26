@@ -11,7 +11,26 @@ package dev.mokomis.oppopilot.core;
 public final class Firmware {
   private Firmware() {}
 
+  /** Legacy CN model constant kept for compatibility; prefer {@link #supportedModel(String)}. */
   public static final String MODEL = "OPD2515";
+
+  public static final String MODEL_CN = "OPD2515";
+  public static final String MODEL_GLOBAL = "OPD2516";
+  public static final String SUPPORTED_MODELS_TEXT = "OPD2515 / OPD2516";
+
+  /** Supported ROM variants for the OPPO Pad Mini hardware family. */
+  public enum Variant {
+    CN(MODEL_CN, "China"),
+    GLOBAL(MODEL_GLOBAL, "Global");
+
+    public final String model;
+    public final String label;
+
+    Variant(String model, String label) {
+      this.model = model;
+      this.label = label;
+    }
+  }
 
   /**
    * Supported pairs: {Android SDK level, ColorOS major}. Only ColorOS 17 on Android 17: the Wi-Fi
@@ -23,16 +42,52 @@ public final class Firmware {
   public static final String SUPPORTED_TEXT = "ColorOS 17 on Android 17";
 
   /**
-   * Tested firmware build and kernel. Only {@code OPD2515_17.0.1.201(CN01)} has been empirically
-   * verified on this fork; older builds such as {@code 17.0.0.103} are untested and excluded.
+   * Tested firmware builds and kernel. Empirically verified builds on this fork:
+   * {@code OPD2515_17.0.1.201(CN01)} (China) and {@code OPD2516_17.0.1.200(EX01)} (Global).
    */
   public static final String TESTED_BUILD = "OPD2515_17.0.1.201(CN01)";
+
+  public static final String TESTED_BUILD_GLOBAL = "OPD2516_17.0.1.200(EX01)";
 
   public static final String TESTED_KERNEL = "6.12.69-android16-6-g5fd39602326e-ab16372235-4k";
 
   private static final String[][] TESTED_BUILDS = {
     {TESTED_BUILD, TESTED_KERNEL},
+    {TESTED_BUILD_GLOBAL, TESTED_KERNEL},
   };
+
+  /** Maps {@code ro.product.model} to its supported {@link Variant}, or {@code null} if unsupported. */
+  public static Variant variant(String model) {
+    if (model == null) return null;
+    String m = model.trim();
+    for (Variant v : Variant.values()) {
+      if (v.model.equals(m)) return v;
+    }
+    return null;
+  }
+
+  /** Whether {@code ro.product.model} is a supported OPPO Pad Mini variant (CN or Global). */
+  public static boolean supportedModel(String model) {
+    return variant(model) != null;
+  }
+
+  public static boolean isChina(String model) {
+    return variant(model) == Variant.CN;
+  }
+
+  public static boolean isGlobal(String model) {
+    return variant(model) == Variant.GLOBAL;
+  }
+
+  /** Shell test that succeeds only on supported OPPO Pad Mini models. */
+  public static String modelShellTest() {
+    StringBuilder patterns = new StringBuilder();
+    for (Variant v : Variant.values()) {
+      if (patterns.length() > 0) patterns.append('|');
+      patterns.append(v.model);
+    }
+    return "case \"$(getprop ro.product.model)\" in " + patterns + ") true ;; *) false ;; esac";
+  }
 
   /** Comma-separated display IDs of tested builds. */
   public static String testedBuildsText() {

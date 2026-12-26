@@ -100,6 +100,10 @@ public final class VectorCliTest {
         Shell.guard()
             + VectorCli.SHELL_HELPER
             + VectorCli.syncInstalledScopesScript());
+    String glScript = VectorCli.syncInstalledScopesScript(Firmware.Variant.GLOBAL);
+    check(glScript.contains("system/0") && glScript.contains("com.netflix.mediaclient"), "global scopes include system and netflix");
+    check(!glScript.contains("com.heytap.themestore") && !glScript.contains("com.android.launcher"), "global scopes omit CN-only packages");
+    syntax.run(Shell.guard() + VectorCli.SHELL_HELPER + glScript);
 
     System.out.println("PASS: VectorCli snapshot parsing, caching, invalidation and scope script");
   }

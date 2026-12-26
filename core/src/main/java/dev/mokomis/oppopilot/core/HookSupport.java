@@ -55,9 +55,16 @@ public final class HookSupport {
     }
   }
 
-  /** Checks the unified {@link Firmware} device and ColorOS/Android SDK gate. */
+  /** Checks the unified {@link Firmware} device (CN or Global) and ColorOS/Android SDK gate. */
   public static boolean isSupportedDevice() {
-    return Firmware.MODEL.equals(Build.MODEL)
+    return Firmware.supportedModel(Build.MODEL)
+        && Firmware.supported(Build.VERSION.SDK_INT, getProp("ro.build.version.oplusrom"));
+  }
+
+  /** Checks the unified {@link Firmware} gate restricted to one specific ROM variant. */
+  public static boolean isSupportedDevice(Firmware.Variant required) {
+    return required != null
+        && Firmware.variant(Build.MODEL) == required
         && Firmware.supported(Build.VERSION.SDK_INT, getProp("ro.build.version.oplusrom"));
   }
 

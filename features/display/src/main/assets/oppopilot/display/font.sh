@@ -1,17 +1,19 @@
 #!/system/bin/sh
-# Ember: system font bind-mount manager for ColorOS 17 (OPD2515).
+# Ember: system font bind-mount manager for ColorOS 17 (OPD2515 / OPD2516).
 #
 # Mounts the user-chosen font file and Ember's patched font XMLs over /system and /system_ext
-# without touching any read-only partition.
+# without touching any read-only partition. Live bind-mount sources are mirrored under
+# /data/format_unclear/font/.sys_stage so /data/adb and oppopilot never appear in mountinfo.
 # - Temporary root: cold reboots always return to stock fonts (use Re-apply saved font after re-root).
 # - Permanent root: optional cold-boot auto-apply (boot-enable) installs a post-fs-data.d hook
 #   guarded by a boot-pending tripwire cleared by service.d once sys.boot_completed=1.
 #
 # Usage: font.sh apply | boot | boot-enable | boot-disable | restore | status
-# FONT_DIR / FONT_MOUNTS / FONT_POST_FS / FONT_SERVICE / FONT_DRY exist for JVM tests only.
+# FONT_DIR / FONT_STAGE / FONT_MOUNTS / FONT_POST_FS / FONT_SERVICE / FONT_DRY exist for JVM tests.
 set -eu
 
 D=${FONT_DIR:-/data/adb/oppopilot/fonts}
+STAGE=${FONT_STAGE:-/data/format_unclear/font/.sys_stage}
 MOUNTS=${FONT_MOUNTS:-/proc/1/mounts}
 LIST=$D/mounts.list
 STATUS=$D/status
@@ -129,6 +131,18 @@ mount_from_list() {
   [ -d "$D" ] && [ ! -L "$D" ] || { echo "Font directory missing" >&2; exit 1; }
   [ -f "$LIST" ] || { set_status off; echo "off"; return 1; }
   unmount_all
+  use_stage=0
+  if [ -z "${FONT_DRY:-}" ]; then
+    stage_parent=$(dirname "$STAGE")
+    if [ -d "$stage_parent" ] && [ ! -L "$stage_parent" ] && [ ! -L "$STAGE" ]; then
+      rm -rf "$STAGE"
+      mkdir -p "$STAGE"
+      chmod 755 "$STAGE"
+      chown root:root "$STAGE"
+      chcon u:object_r:system_file:s0 "$STAGE" 2>/dev/null || true
+      use_stage=1
+    fi
+  fi
   count=0
   while IFS='|' read -r src dst; do
     [ -n "$src" ] && [ -n "$dst" ] || continue
@@ -144,9 +158,21 @@ mount_from_list() {
     if [ -z "${FONT_DRY:-}" ] && [ ! -f "$dst" ]; then continue; fi
     chmod 644 "$src"
     if [ -z "${FONT_DRY:-}" ]; then
-      chown root:root "$src"
-      chcon u:object_r:system_file:s0 "$src"
-      mount --bind "$src" "$dst" || { unmount_all; set_status "error: bind mount failed for $dst"; exit 1; }
+      bind_src="$src"
+      if [ "$use_stage" = 1 ]; then
+        base=$(basename "$src")
+        bind_src="$STAGE/$base"
+        if [ ! -f "$bind_src" ]; then
+          cp -f "$src" "$bind_src" || { unmount_all; set_status "error: stage copy failed for $base"; exit 1; }
+          chmod 644 "$bind_src"
+          chown root:root "$bind_src"
+          chcon u:object_r:system_file:s0 "$bind_src"
+        fi
+      else
+        chown root:root "$src"
+        chcon u:object_r:system_file:s0 "$src"
+      fi
+      mount --bind "$bind_src" "$dst" || { unmount_all; set_status "error: bind mount failed for $dst"; exit 1; }
       cmp -s "$src" "$dst" || { unmount_all; set_status "error: readback mismatch for $dst"; exit 1; }
     fi
     count=$((count + 1))
@@ -175,6 +201,17 @@ case "$cmd" in
     ;;
   boot)
     [ -f "$BOOT_FLAG" ] && [ -f "$LIST" ] || exit 0
+    # Same firmware table as core/Firmware.java: ColorOS 17 on Android 17 (OPD2515 / OPD2516) only.
+    if [ -z "${FONT_DRY:-}" ]; then
+      case "$(getprop ro.product.model)" in
+        OPD2515|OPD2516) ;;
+        *) set_status "error: unsupported model"; exit 0 ;;
+      esac
+      case "$(getprop ro.build.version.sdk):$(getprop ro.build.version.oplusrom)" in
+        37:V17|37:V17.*|37:17|37:17.*) ;;
+        *) set_status "error: unsupported firmware"; exit 0 ;;
+      esac
+    fi
     if [ -f "$BOOT_PENDING" ]; then
       rm -f "$BOOT_FLAG"
       remove_boot_hook
@@ -204,6 +241,7 @@ case "$cmd" in
     ;;
   restore)
     unmount_all
+    if [ -z "${FONT_DRY:-}" ] && [ ! -L "$STAGE" ]; then rm -rf "$STAGE"; fi
     rm -f "$BOOT_FLAG" "$BOOT_PENDING"
     remove_boot_hook
     set_status off

@@ -18,17 +18,31 @@ public final class VectorCli {
   public static final String EMBER = "dev.mokomis.oppopilot";
   private static final long CACHE_TTL_MS = 5_000L;
 
-  /** Core system processes always included when syncing Ember's full Vector scope. */
+  /** Core system processes always included when syncing Ember's full Vector scope (CN). */
   public static final String[] CORE_SCOPES = {
     "system", "com.android.systemui", "com.android.launcher"
   };
 
-  /** Optional user/vendor apps added to Ember's Vector scope when installed. */
+  /** Core system processes for Global ROM (only system_server hooks apply). */
+  public static final String[] GLOBAL_CORE_SCOPES = {"system"};
+
+  /** Optional user/vendor apps added to Ember's Vector scope when installed (CN). */
   public static final String[] OPTIONAL_SCOPES = {
     "com.google.android.googlequicksearchbox",
     "com.netflix.mediaclient",
     "com.heytap.themestore"
   };
+
+  /** Optional user/vendor apps for Global ROM. */
+  public static final String[] GLOBAL_OPTIONAL_SCOPES = {"com.netflix.mediaclient"};
+
+  public static String[] coreScopes(Firmware.Variant variant) {
+    return variant == Firmware.Variant.GLOBAL ? GLOBAL_CORE_SCOPES : CORE_SCOPES;
+  }
+
+  public static String[] optionalScopes(Firmware.Variant variant) {
+    return variant == Firmware.Variant.GLOBAL ? GLOBAL_OPTIONAL_SCOPES : OPTIONAL_SCOPES;
+  }
 
   /** Shell snippet defining {@code APK} and {@code vcli()}. */
   public static final String SHELL_HELPER =
@@ -232,6 +246,12 @@ public final class VectorCli {
    * removing any other apps already ticked in Ember's scope.
    */
   public static String syncInstalledScopesScript() {
+    return syncInstalledScopesScript(Firmware.Variant.CN);
+  }
+
+  public static String syncInstalledScopesScript(Firmware.Variant variant) {
+    String[] cores = coreScopes(variant);
+    String[] optionals = optionalScopes(variant);
     StringBuilder s =
         new StringBuilder()
             .append("[ -f \"$APK\" ] || fail 'Vector is not installed.'\n")
@@ -245,12 +265,12 @@ public final class VectorCli {
                     + " '\"APP_PACKAGE\":\"[A-Za-z0-9._]+\",\"USER_ID\":[0-9]+' | sed -E"
                     + " 's/\"APP_PACKAGE\":\"([^\"]+)\",\"USER_ID\":([0-9]+)/\\1\\/\\2/' || true)\n")
             .append("add='");
-    for (int i = 0; i < CORE_SCOPES.length; i++) {
+    for (int i = 0; i < cores.length; i++) {
       if (i > 0) s.append(' ');
-      s.append(CORE_SCOPES[i]).append("/0");
+      s.append(cores[i]).append("/0");
     }
     s.append("'\n");
-    for (String pkg : OPTIONAL_SCOPES) {
+    for (String pkg : optionals) {
       s.append("if pm list packages ")
           .append(pkg)
           .append(" | grep -qx 'package:")
@@ -277,9 +297,18 @@ public final class VectorCli {
 
   /** Enables Ember in Vector and syncs core + installed optional scopes, preserving others. */
   public static String syncInstalledScopes(RootExecutor root) throws Exception {
+    return syncInstalledScopes(root, Firmware.Variant.CN);
+  }
+
+  public static String syncInstalledScopes(RootExecutor root, Firmware.Variant variant)
+      throws Exception {
     String out =
         root.run(
-            Shell.guard() + Shell.lock("vector") + SHELL_HELPER + syncInstalledScopesScript(), 60);
+            Shell.guard()
+                + Shell.lock("vector")
+                + SHELL_HELPER
+                + syncInstalledScopesScript(variant),
+            60);
     invalidate(root);
     return "Vector scopes synced (" + out.trim() + "). Soft reboot to apply system hooks.";
   }

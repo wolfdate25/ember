@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInstaller;
 import android.util.Log;
+import dev.mokomis.oppopilot.core.Firmware;
 import dev.mokomis.oppopilot.core.HookSupport;
 import dev.mokomis.oppopilot.themestore.ThemeAnchors;
 import dev.mokomis.oppopilot.themestore.ThemeDex;
@@ -51,7 +52,7 @@ public final class ThemeStoreModuleEntry extends XposedModule {
   @android.annotation.SuppressLint("SoonBlockedPrivateApi")
   private synchronized void installSystem(ClassLoader cl) {
     if (systemInstalled
-        || !HookSupport.isSupportedDevice()
+        || !HookSupport.isSupportedDevice(Firmware.Variant.CN)
         || !HookSupport.isSystemServerLoader(cl)) return;
     systemInstalled = true;
 
@@ -238,7 +239,7 @@ public final class ThemeStoreModuleEntry extends XposedModule {
   public void onPackageReady(PackageReadyParam param) {
     if (!param.isFirstPackage()) return;
     if (!ThemeStoreSettings.PACKAGE.equals(param.getPackageName())) return;
-    if (!HookSupport.isSupportedDevice()) {
+    if (!HookSupport.isSupportedDevice(Firmware.Variant.CN)) {
       note(Log.INFO, "ThemeStore: unsupported device/firmware, skipped", null);
       return;
     }

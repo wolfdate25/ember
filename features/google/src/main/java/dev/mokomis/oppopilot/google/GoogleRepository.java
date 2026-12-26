@@ -197,12 +197,7 @@ public final class GoogleRepository {
 
   /** Lightweight prop-only read used by Dashboard cards without spawning pm/settings/VectorCli. */
   public Map<String, Integer> readSwitchValues() throws Exception {
-    String out =
-        root.run(
-            Shell.guard()
-                + "getprop | grep '^\\["
-                + GoogleSettings.PREFIX.replace(".", "\\.")
-                + "' || true\n");
+    String out = root.run(Shell.guard() + PropStore.readPrefixScript(GoogleSettings.PREFIX));
     return GoogleSettings.effective(GoogleSettings.parseGetprop(out));
   }
 
@@ -211,9 +206,7 @@ public final class GoogleRepository {
     String baseScript =
         Shell.guard()
             + "echo @@props\n"
-            + "getprop | grep '^\\["
-            + GoogleSettings.PREFIX.replace(".", "\\.")
-            + "' || true\n"
+            + PropStore.readPrefixScript(GoogleSettings.PREFIX)
             + "echo @@google\n"
             + "if pm list packages -e "
             + GSA
@@ -335,15 +328,9 @@ public final class GoogleRepository {
     StringBuilder script =
         new StringBuilder(Shell.guard()).append(Shell.lock("google"));
     if (!turningOff) script.append(NO_COLORCTS);
-    script
-        .append("K=")
-        .append(key)
-        .append("\nV=")
-        .append(value)
-        .append("\nold=$(getprop \"$K\")\n")
-        .append("setprop \"$K\" \"$V\"\n")
-        .append("[ \"$(getprop \"$K\")\" = \"$V\" ] || { setprop \"$K\" \"$old\"; fail 'The")
-        .append(" setting did not save; nothing was changed.'; }\n");
+    script.append(
+        PropStore.setScript(
+            key, String.valueOf(value), "The setting did not save; nothing was changed."));
     if (key.equals(GoogleSettings.CTS)) script.append(secureToggle("circle_to_search_enable_navi", "circle-navi.original", value == 1));
     if (key.equals(GoogleSettings.CORNER_ASSIST)) script.append(secureToggle("circle_to_search_corner_assist_enable_navi", "corner-assist.original", value == 1));
     if (key.equals(GoogleSettings.HOTWORD)) script.append(voiceService(value == 1));
@@ -358,32 +345,20 @@ public final class GoogleRepository {
 
   /** Writes every value at once, e.g. from ColorCTS. Rolls all of them back if any readback fails. */
   public String setAll(Map<String, Integer> values) throws Exception {
-    StringBuilder script =
-        new StringBuilder(Shell.guard()).append(Shell.lock("google")).append(NO_COLORCTS);
-    StringBuilder rollback = new StringBuilder();
+    Map<String, String> validated = new LinkedHashMap<>();
     for (String key : GoogleSettings.KEYS) {
       Integer v = values.get(key);
       if (v == null) continue;
       GoogleSettings.check(key, v);
-      String var = "old_" + key.substring(GoogleSettings.PREFIX.length());
-      script.append(var).append("=$(getprop ").append(key).append(")\n");
-      rollback.append("setprop ").append(key).append(" \"$").append(var).append("\"; ");
+      validated.put(key, String.valueOf(v));
     }
-    script.append("undo() { ").append(rollback).append("}\n");
-    for (String key : GoogleSettings.KEYS) {
-      Integer v = values.get(key);
-      if (v == null) continue;
-      script
-          .append("setprop ")
-          .append(key)
-          .append(' ')
-          .append(v)
-          .append("\n[ \"$(getprop ")
-          .append(key)
-          .append(")\" = ")
-          .append(v)
-          .append(" ] || { undo; fail 'A setting did not save; all were put back.'; }\n");
-    }
+    StringBuilder script =
+        new StringBuilder(Shell.guard())
+            .append(Shell.lock("google"))
+            .append(NO_COLORCTS)
+            .append(
+                PropStore.setAllScript(
+                    validated, "A setting did not save; all were put back."));
     Integer cts = values.get(GoogleSettings.CTS);
     if (cts != null) script.append(secureToggle("circle_to_search_enable_navi", "circle-navi.original", cts == 1));
     Integer corner = values.get(GoogleSettings.CORNER_ASSIST);
@@ -399,16 +374,13 @@ public final class GoogleRepository {
 
   /** Turns every switch off and returns the times to their defaults. */
   public String resetAll() throws Exception {
-    StringBuilder script = new StringBuilder(Shell.guard()).append(Shell.lock("google"));
-    for (String key : GoogleSettings.KEYS)
-      script
-          .append("setprop ")
-          .append(key)
-          .append(" ''\n[ -z \"$(getprop ")
-          .append(key)
-          .append(")\" ] || fail 'Could not clear ")
-          .append(key)
-          .append("'\n");
+    StringBuilder script =
+        new StringBuilder(Shell.guard())
+            .append(Shell.lock("google"))
+            .append(
+                PropStore.clearAllScript(
+                    GoogleSettings.KEYS,
+                    "Could not clear Google settings; previous values were put back."));
     script
         .append(secureToggle("circle_to_search_enable_navi", "circle-navi.original", false))
         .append(secureToggle("circle_to_search_corner_assist_enable_navi", "corner-assist.original", false))

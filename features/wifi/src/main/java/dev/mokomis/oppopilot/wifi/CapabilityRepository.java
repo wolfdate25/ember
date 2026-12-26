@@ -41,9 +41,8 @@ public final class CapabilityRepository {
     return root.run(
         prefix()
             + Shell.lockAfterBoot("wifi", 60)
-            + "[ -x /data/adb/ksu/bin/ksud ] || fail 'This build requires KernelSU for persist"
-            + " metadata access'\n"
-            + "/data/adb/ksu/bin/ksud sepolicy patch 'allow ksu mnt_vendor_file dir { search read"
+            + Shell.resolveKsud("This build requires KernelSU for persist metadata access")
+            + "\"$KSUD\" sepolicy patch 'allow ksu mnt_vendor_file dir { search read"
             + " open getattr write add_name remove_name }; allow ksu mnt_vendor_file file { read"
             + " open getattr map write create setattr rename unlink };'\n"
             + "[ \"$(grep -c '^[[:space:]]*BandCapability=' \"$F\")\" = 1 ] || fail 'Ambiguous"

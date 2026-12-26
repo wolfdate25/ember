@@ -47,12 +47,7 @@ public final class VolumeRepository {
   public State read() throws Exception {
     VectorCli.Snapshot snap = VectorCli.cached(root);
     if (snap != null) {
-      String out =
-          root.run(
-              Shell.guard()
-                  + "getprop | grep '^\\["
-                  + AudioSettings.PREFIX.replace(".", "\\.")
-                  + "' || true\n");
+      String out = root.run(Shell.guard() + PropStore.readPrefixScript(AudioSettings.PREFIX));
       Map<String, String> raw = AudioSettings.parseGetprop(out);
       int steps = AudioSettings.value(AudioSettings.STEPS, raw.get(AudioSettings.STEPS));
       int volup = AudioSettings.value(AudioSettings.VOLUP, raw.get(AudioSettings.VOLUP));
@@ -64,9 +59,7 @@ public final class VolumeRepository {
             Shell.guard()
                 + VectorCli.SHELL_HELPER
                 + "echo @@props\n"
-                + "getprop | grep '^\\["
-                + AudioSettings.PREFIX.replace(".", "\\.")
-                + "' || true\n"
+                + PropStore.readPrefixScript(AudioSettings.PREFIX)
                 + "echo @@log\n"
                 + "vcli log cat | grep -c 'Ember audio hooks ready in system' || true\n"));
   }
@@ -104,14 +97,10 @@ public final class VolumeRepository {
     root.run(
         Shell.guard()
             + Shell.lock("audio")
-            + "K="
-            + key
-            + "\nV="
-            + value
-            + "\nold=$(getprop \"$K\")\n"
-            + "setprop \"$K\" \"$V\"\n"
-            + "[ \"$(getprop \"$K\")\" = \"$V\" ] || { setprop \"$K\" \"$old\"; fail 'The setting"
-            + " did not save; nothing was changed.'; }\n"
+            + PropStore.setScript(
+                key,
+                String.valueOf(value),
+                "The setting did not save; nothing was changed.")
             + "echo saved\n");
     return "Saved.";
   }

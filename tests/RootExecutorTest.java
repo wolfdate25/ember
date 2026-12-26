@@ -24,7 +24,8 @@ public final class RootExecutorTest {
     }
     long start = System.nanoTime();
     try {
-      root.run("exec sleep 20", 1);
+      // Pure-shell infinite loop avoids orphaned child sleep.exe holding stdout open on Windows MSYS2.
+      root.run("while :; do :; done", 1);
       throw new AssertionError();
     } catch (IOException e) {
       check(e.getMessage().contains("timed out"));

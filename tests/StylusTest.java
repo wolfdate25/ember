@@ -148,7 +148,9 @@ public final class StylusTest {
         Arrays.asList("com.adsk.sketchbook", "com.getupnote.android"));
     check(repo.status("com.adsk.sketchbook") == 2, "sketchbook now enabled (both xml and prop)");
     String writeScript = scripts.get(1).toString(StandardCharsets.UTF_8);
-    check(writeScript.contains("setprop persist.ember.stylus.p.6141bc3b 1"), "prop set in script");
+    check(
+        writeScript.contains("setprop 'persist.ember.stylus.p.6141bc3b' '1'"),
+        "prop set in script");
     check(writeScript.contains("com.oplus.gesture"), "gesture service restarted");
     check(writeScript.contains("chcon --reference"), "selinux context preserved");
     check(writeScript.contains("original.xml"), "backup written");
@@ -159,7 +161,9 @@ public final class StylusTest {
     check(gs.hasBackup && gs.touchXmlPresent, "backup and xml flags");
 
     repo.setUahBoost(true);
-    check(scripts.get(3).toString(StandardCharsets.UTF_8).contains("setprop persist.ember.stylus.uah 1"), "uah setprop");
+    check(
+        scripts.get(3).toString(StandardCharsets.UTF_8).contains("setprop 'persist.ember.stylus.uah' '1'"),
+        "uah setprop");
 
     repo.restoreStock();
     check(repo.status("com.adsk.sketchbook") == 0, "restored to off");

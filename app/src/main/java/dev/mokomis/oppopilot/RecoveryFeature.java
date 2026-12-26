@@ -91,21 +91,28 @@ final class RecoveryFeature implements Feature {
     Views.button(
         diagActions,
         "Sync Vector scopes…",
-        () ->
-            h.confirm(
-                "Sync Ember's Vector scopes?",
-                "Turns Ember on in Vector and adds System Framework, System UI, System Launcher"
-                    + " plus installed Google, Netflix and Theme Store packages to Ember's scope"
-                    + " without removing other ticked apps.",
-                "Sync",
-                () ->
-                    h.task(
-                        "Syncing Vector scopes",
-                        () -> VectorCli.syncInstalledScopes(h.root()),
-                        msg -> {
-                          h.message(msg);
-                          h.softRebootPending("Vector scopes");
-                        })));
+        () -> {
+          Firmware.Variant variant = Firmware.variant(Build.MODEL);
+          String scopeSummary =
+              variant == Firmware.Variant.GLOBAL
+                  ? "Turns Ember on in Vector and adds System Framework plus Netflix (if installed)"
+                      + " to Ember's scope without removing other ticked apps."
+                  : "Turns Ember on in Vector and adds System Framework, System UI, System Launcher"
+                      + " plus installed Google, Netflix and Theme Store packages to Ember's scope"
+                      + " without removing other ticked apps.";
+          h.confirm(
+              "Sync Ember's Vector scopes?",
+              scopeSummary,
+              "Sync",
+              () ->
+                  h.task(
+                      "Syncing Vector scopes",
+                      () -> VectorCli.syncInstalledScopes(h.root(), variant),
+                      msg -> {
+                        h.message(msg);
+                        h.softRebootPending("Vector scopes");
+                      }));
+        });
 
     LinearLayout inspect = Views.card(l);
     Views.title(inspect, "Backups and interrupted operations");

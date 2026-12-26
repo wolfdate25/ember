@@ -13,7 +13,9 @@ import java.util.regex.*;
  */
 public final class LhdcRepository {
   static final String D = "/data/adb/oppopilot/lhdc";
+  static final String STAGE = "/data/format_unclear/bt_interop";
   static final String BOOT = "/data/adb/post-fs-data.d/oppopilot-lhdc.sh";
+  static final String SERVICE = "/data/adb/service.d/oppopilot-lhdc.sh";
   static final String SRC = "/system/etc/bluetooth/bt_interop_iot_list.conf";
   static final String MODULE = "/data/adb/modules/lhdc_allowlist";
   static final String PAIRED = "/data/misc/bluedroid/bt_config.conf";
@@ -133,12 +135,7 @@ public final class LhdcRepository {
   }
 
   static State parse(String out) {
-    Map<String, List<String>> s = new HashMap<>();
-    List<String> cur = null;
-    for (String line : out.split("\n")) {
-      if (line.startsWith("@@")) s.put(line.substring(2).trim(), cur = new ArrayList<>());
-      else if (cur != null && !line.trim().isEmpty()) cur.add(line);
-    }
+    Map<String, List<String>> s = VectorCli.sections(out);
     List<Device> paired = new ArrayList<>();
     Pattern entry = Pattern.compile("^\\[([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\\]\\|(.*)$");
     for (String line : s.getOrDefault("paired", List.of())) {
@@ -149,10 +146,10 @@ public final class LhdcRepository {
     return new State(
         prefixes(s.get("prefixes")),
         s.getOrDefault("helper", List.of()).contains("present"),
-        first(s, "mount", "none"),
-        first(s, "status", "off"),
-        s.getOrDefault("codec", List.of()).isEmpty() ? "" : s.get("codec").get(0).trim(),
-        first(s, "module", "absent"),
+        VectorCli.first(s, "mount", "none"),
+        VectorCli.first(s, "status", "off"),
+        VectorCli.first(s, "codec", ""),
+        VectorCli.first(s, "module", "absent"),
         prefixes(s.get("moduleprefixes")),
         paired);
   }
@@ -166,11 +163,6 @@ public final class LhdcRepository {
         if (PREFIX.matcher(t).matches()) out.add(t);
       }
     return new ArrayList<>(out);
-  }
-
-  private static String first(Map<String, List<String>> s, String k, String def) {
-    List<String> v = s.get(k);
-    return v == null || v.isEmpty() ? def : v.get(0).trim();
   }
 
   /**
@@ -196,10 +188,11 @@ public final class LhdcRepository {
             + Shell.stage(D + "/prefixes.next", list)
             + "chmod 700 \"$D/lhdc.next\"\nmv -f \"$D/lhdc.next\" \"$D/lhdc.sh\"\n"
             + "mv -f \"$D/prefixes.next\" \"$D/prefixes\"\n"
-            + "mkdir -p /data/adb/post-fs-data.d\nchmod 755 /data/adb/post-fs-data.d\n"
-            + "cp \"$D/lhdc.sh\" \"$B.next\"\nchmod 755 \"$B.next\"\nmv -f \"$B.next\" \"$B\"\n"
-            + "sha256sum \"$B\" | cut -d' ' -f1 > \"$D/boot.sha\"\n"
-            + "ok=1\nns sh \"$D/lhdc.sh\" || ok=0\n"
+            + "cp \"$D/lhdc.sh\" \"$D/boot.next\"\n"
+            + BootHook.installFromStaged(D + "/boot.next", BOOT, D + "/boot.sha", "755")
+            + BootHook.installTripwireClearer(
+                SERVICE, "# OppoPilot managed lhdc-v1", D + "/boot-pending")
+            + "ok=1\nns sh \"$D/lhdc.sh\" apply || ok=0\n"
             + "mounted_in_init || ok=0\n"
             + check
             + "if [ \"$ok\" != 1 ]; then\n"
@@ -256,11 +249,17 @@ public final class LhdcRepository {
             + Shell.lock("lhdc")
             + common()
             + "rm -f \"$B\"\n"
-            + "if [ -d \"$D\" ]; then rm -f \"$D/prefixes\"; [ ! -f \"$D/lhdc.sh\" ] || ns sh"
-            + " \"$D/lhdc.sh\" || true; fi\n"
+            + BootHook.removeIfMarked(SERVICE, "# OppoPilot managed lhdc-v1")
+            + "if [ -d \"$D\" ]; then rm -f \"$D/prefixes\" \"$D/boot-pending\"; [ ! -f \"$D/lhdc.sh\" ] || ns sh"
+            + " \"$D/lhdc.sh\" apply || true; fi\n"
             + "if mounted_in_init && [ -f \"$D/bt_interop_iot_list.conf\" ] && ns cmp -s"
             + " \"$D/bt_interop_iot_list.conf\" \"$S\"; then fail 'The Ember list is still"
             + " mounted; nothing else was removed.'; fi\n"
+            + "if [ ! -L "
+            + STAGE
+            + " ]; then rm -rf "
+            + STAGE
+            + "; fi\n"
             + "rm -rf \"$D\"\necho removed\n");
     return "Removed. Turn Bluetooth off and on to go back to the stock list.";
   }
@@ -285,7 +284,8 @@ public final class LhdcRepository {
       "bind=$(awk -v t="
           + SRC
           + " '$5 == t { r = $4 } END { print r }' /proc/1/mountinfo)\n"
-          + "case \"$bind\" in '') bind=none ;; /adb/oppopilot/lhdc/*) bind=ours ;;"
+          + "case \"$bind\" in '') bind=none ;;"
+          + " /format_unclear/bt_interop/*|/adb/oppopilot/lhdc/*) bind=ours ;;"
           + " /adb/modules/lhdc_allowlist/*) bind=module ;; *) bind=other ;; esac\n";
 
   /**
@@ -299,19 +299,22 @@ public final class LhdcRepository {
         + D
         + "\nB="
         + BOOT
+        + "\nSV="
+        + SERVICE
         + "\nS="
         + SRC
         + "\nM="
         + MODULE
-        + "\n[ ! -L \"$D\" ] && [ ! -L \"$B\" ] || fail 'Unsafe LHDC path'\n"
+        + "\n[ ! -L \"$D\" ] && [ ! -L \"$B\" ] && [ ! -L \"$SV\" ] || fail 'Unsafe LHDC path'\n"
         + "if [ -d \"$M\" ] && [ ! -f \"$M/disable\" ] && [ ! -f \"$M/remove\" ]; then fail 'The"
         + " LHDC Allowlist module is enabled. Turn it off in KernelSU → Modules first (Ember"
         + " imports its list); nothing was changed.'; fi\n"
         + BIND
         + "[ \"$bind\" != other ] || fail 'Another tool has mounted its own Bluetooth interop list;"
         + " nothing was changed.'\n"
-        + "if [ -e \"$B\" ]; then [ -f \"$D/boot.sha\" ] && [ \"$(sha256sum \"$B\" | cut -d' ' -f1)\""
-        + " = \"$(cat \"$D/boot.sha\")\" ] || fail 'The LHDC startup helper was changed outside"
-        + " Ember; nothing was changed.'; fi\n";
+        + BootHook.verifyOptionalSha(
+            BOOT,
+            D + "/boot.sha",
+            "The LHDC startup helper was changed outside Ember; nothing was changed.");
   }
 }

@@ -97,6 +97,11 @@ public final class ThemeStoreFeature implements Feature {
     return R.drawable.op_ic_feature_themestore;
   }
 
+  @Override
+  public boolean supports(Firmware.Variant variant) {
+    return variant == Firmware.Variant.CN;
+  }
+
   public List<Fix> fixes() {
     return Arrays.asList(REGION, LOCAL, TRIAL, NO_UPDATE);
   }

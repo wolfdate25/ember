@@ -2,6 +2,7 @@
 // Structure adapted from ColorCTS ModuleMain (MIT, see THIRD_PARTY_LICENSE_COLORCTS.txt).
 package dev.mokomis.oppopilot.google.hook;
 
+import dev.mokomis.oppopilot.core.Firmware;
 import dev.mokomis.oppopilot.core.HookSupport;
 import dev.mokomis.oppopilot.google.GoogleSettings;
 import io.github.libxposed.api.XposedModule;
@@ -28,7 +29,7 @@ public final class GoogleModuleEntry extends XposedModule {
 
   private synchronized void installSystem(ClassLoader cl) {
     if (systemInstalled
-        || !HookSupport.isSupportedDevice()
+        || !HookSupport.isSupportedDevice(Firmware.Variant.CN)
         || !HookSupport.isSystemServerLoader(cl)) return;
     systemInstalled = true;
     if (HookEnv.on(GoogleSettings.CTS)) run("contextual search", () -> ContextualSearchHooks.install(cl));
@@ -44,7 +45,7 @@ public final class GoogleModuleEntry extends XposedModule {
 
   @Override
   public void onPackageReady(PackageReadyParam param) {
-    if (!param.isFirstPackage() || !HookSupport.isSupportedDevice()) return;
+    if (!param.isFirstPackage() || !HookSupport.isSupportedDevice(Firmware.Variant.CN)) return;
     boolean cts = HookEnv.on(GoogleSettings.CTS);
     boolean corner = HookEnv.on(GoogleSettings.CORNER_ASSIST);
     boolean power = HookEnv.on(GoogleSettings.POWER_KEY);

@@ -82,14 +82,9 @@ public final class GlobalSearchRepository {
           .append(norm)
           .append("' || fail 'Selected search app is not installed.'\n");
     }
-    s.append("K=")
-        .append(GlobalSearchSettings.PROP)
-        .append("\nold=$(getprop \"$K\")\n")
-        .append("setprop \"$K\" ")
-        .append(Shell.quote(norm))
-        .append("\n[ \"$(getprop \"$K\")\" = ")
-        .append(Shell.quote(norm))
-        .append(" ] || { setprop \"$K\" \"$old\"; fail 'Could not save Global Search redirect.'; }\n")
+    s.append(
+            PropStore.setScript(
+                GlobalSearchSettings.PROP, norm, "Could not save Global Search redirect."))
         .append("am force-stop com.android.launcher 2>/dev/null || true\n")
         .append("echo saved\n");
     root.run(s.toString());

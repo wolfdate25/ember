@@ -17,6 +17,11 @@ public interface Feature {
     return 0;
   }
 
+  /** Whether this feature applies to the given ROM variant (null = unknown model, defaults true). */
+  default boolean supports(Firmware.Variant variant) {
+    return true;
+  }
+
   /** The problems this feature fixes, in the order its page presents them. */
   default java.util.List<Fix> fixes() {
     return java.util.Collections.emptyList();

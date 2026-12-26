@@ -1,6 +1,18 @@
 # Changelog
 
-All notable changes to this fork (`wolfdate25/ember`) of Ember for the OPPO Pad Mini (`OPD2515`, ColorOS 17 / Android 17).
+All notable changes to this fork (`wolfdate25/ember`) of Ember for the OPPO Pad Mini (`OPD2515` CN / `OPD2516` Global, ColorOS 17 / Android 17).
+
+## 1.5.0 (2026-12-26)
+- **Global ROM (`OPD2516`) support via centralized model variants (`core/Firmware`, `core/Feature`, `app/FeatureRegistry`)**:
+  - Added `Firmware.Variant` (`CN` = `OPD2515`, `GLOBAL` = `OPD2516`), `Firmware.supportedModel()`, `Firmware.modelShellTest()`, and `OPD2516_17.0.1.200(EX01)` in `TESTED_BUILDS`, unified across `Shell.guard()`, `HookSupport`, `AudioRepository`, `gpu/boot.sh`, and `SetupChecklist`.
+  - Added `Feature.supports(Firmware.Variant)` filtering in `FeatureRegistry` so CN-only features (`Google`, `Theme Store`) are automatically omitted from navigation, Dashboard, Setup Checklist, and Vector scope sync on Global `OPD2516` (and their Xposed entries gate on `Firmware.Variant.CN`).
+- **System Font & LHDC GMS mountinfo hygiene (`font.sh`, `lhdc.sh`)**:
+  - Mirrors bind-mounted font/XML sources under `/data/format_unclear/font/.sys_stage` and LHDC interop list under `/data/format_unclear/bt_interop` (both cleaned on restore/remove) so `/data/adb` and `oppopilot` paths never appear in `/proc/<pid>/mountinfo` of `com.google.android.gms.unstable` or `com.android.vending` (`leak_hits=0` verified on live `OPD2516_17.0.1.200`).
+- **Safety, architecture & test refactoring (P0–P2)**:
+  - **Unified boot-script hardening**: aligned all 5 boot helpers (`font.sh`, `lhdc.sh`, `gpu/boot.sh`, `controller/boot.sh`, `wifi/boot.sh`) with `set -eu`, ColorOS 17 (`OPD2515|OPD2516`) gates, bounded `boot_completed` waits, boot-loop tripwires / rapid-crash breakers, and BusyBox fallback (`wifi/boot.sh`), locked by automatic parity assertions in `FirmwareTest`.
+  - **Dual-root CLI resolution**: centralized `Shell.resolveKsud()` / `Shell.resolveBusybox()` across `Shell.softReboot()` and `CapabilityRepository`, and unified `AudioRepository.guards()` onto `Shell.guard()`.
+  - **Shared core primitives**: extracted `core/PropStore` (atomic property writes with readback & automatic rollback across 7 repositories), `core/BootHook` (fail-closed SHA-256 / ownership-marker hook management & tripwire clearer across 4 repositories), and `core/DexReader` (pure-Java lazy binary-search DEX parser replacing ~1,100 lines of duplicated parser code across `NetflixHevcDex`, `ThemeDex`, and `LauncherDexScanner`).
+  - **UI modularity & cross-platform tests**: split `DisplayFeature` into focused `NetflixHdrCard` and `SystemFontCard` renderers, updated user-facing copy to be variant-neutral (`OPD2515`/`OPD2516`), added `CoreRefactorTest`, and made all 19 JVM tests pass cleanly on both Windows MSYS2 and Linux.
 
 ## 1.4.6 (2026-12-26)
 - **Netflix HEVC hardware codec (`features/display`)**: added pure-Java structural DEX scanner (`NetflixHevcDex`) and opt-in hook (`NetflixHevcHook`, `persist.ember.display.netflix_hevc`, default off) that lifts Netflix's server-side `isHevcEnabled()` gate while preserving real `MediaCodecList` verification (`c2.qti.hevc.decoder.secure`) and Widevine L1 (`40625`). Works independently of HDR presets, with no reboot or data clear required, on both permanent and temporary KernelSU root.

@@ -3,26 +3,22 @@
 // (GPL-3.0, see THIRD_PARTY_NOTICES.md).
 package dev.mokomis.oppopilot.google.hook;
 
-import java.io.ByteArrayOutputStream;
+import dev.mokomis.oppopilot.core.DexReader;
+import dev.mokomis.oppopilot.core.DexReader.FieldRef;
+import dev.mokomis.oppopilot.core.DexReader.MethodRef;
 import java.io.File;
-import java.io.InputStream;
 import java.lang.reflect.*;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * Pure-Java DEX structural resolver for R8-obfuscated ColorOS 17.0.1+ {@code OplusLauncher.apk}.
  *
- * <p>On tablets (such as OPD2515), the bottom gesture bar lives in Launcher's Taskbar rather than
+ * <p>On tablets (OPPO Pad Mini), the bottom gesture bar lives in Launcher's Taskbar rather than
  * SystemUI's NavigationBar, and ColorOS 17.0.1 obfuscates {@code FeatureOption} and
  * {@code OplusCuiInputConsumer}. This scanner reads the launcher APK's DEX files once at startup
- * using unobfuscated anchors ({@code OplusHideNavHandleController$INSTANCE}, log strings, and
- * framework signatures) to bind the renamed gates, starter, long-press listener, and callers to
- * deoptimize — with zero native libraries or external dependencies.
+ * via {@link DexReader} using unobfuscated anchors ({@code OplusHideNavHandleController$INSTANCE},
+ * log strings, and framework signatures) to bind the renamed gates, starter, long-press listener,
+ * and callers to deoptimize — with zero native libraries or external dependencies.
  */
 final class LauncherDexScanner {
   private LauncherDexScanner() {}
@@ -34,29 +30,6 @@ final class LauncherDexScanner {
   private static final String STR_CORNER = "circle_to_search_corner_assist_enable_navi";
   private static final String STR_CUI_CHECK = "cui not response, isCUISupport: ";
   private static final String STR_CUI_LONG_PRESS = "cui onLongPress";
-
-  private static final int[] OP_LEN = new int[256];
-
-  static {
-    Arrays.fill(OP_LEN, 1);
-    int[] len2 = {
-      0x02, 0x05, 0x08, 0x13, 0x15, 0x16, 0x19, 0x1a, 0x1c, 0x1f, 0x20, 0x22, 0x23, 0x29, 0xfe, 0xff
-    };
-    for (int op : len2) OP_LEN[op] = 2;
-    for (int op = 0x2d; op <= 0x3d; op++) OP_LEN[op] = 2;
-    for (int op = 0x44; op <= 0x6d; op++) OP_LEN[op] = 2;
-    for (int op = 0x90; op <= 0xaf; op++) OP_LEN[op] = 2;
-    for (int op = 0xd0; op <= 0xe2; op++) OP_LEN[op] = 2;
-    int[] len3 = {
-      0x03, 0x06, 0x09, 0x14, 0x17, 0x1b, 0x24, 0x25, 0x26, 0x2a, 0x2b, 0x2c, 0xfc, 0xfd
-    };
-    for (int op : len3) OP_LEN[op] = 3;
-    for (int op = 0x6e; op <= 0x72; op++) OP_LEN[op] = 3;
-    for (int op = 0x74; op <= 0x78; op++) OP_LEN[op] = 3;
-    OP_LEN[0xfa] = 4; // invoke-polymorphic (45cc)
-    OP_LEN[0xfb] = 4; // invoke-polymorphic/range (4rcc)
-    OP_LEN[0x18] = 5; // const-wide (51l)
-  }
 
   static final class Result {
     final Method circleGate;
@@ -116,16 +89,11 @@ final class LauncherDexScanner {
       HookEnv.info("launcher APK path unavailable for DEX scan");
       return null;
     }
-    try (ZipFile zip = new ZipFile(apk)) {
+    try {
       List<DexScan> scans = new ArrayList<>();
-      Enumeration<? extends ZipEntry> entries = zip.entries();
-      while (entries.hasMoreElements()) {
-        ZipEntry e = entries.nextElement();
-        String name = e.getName();
-        if (name.startsWith("classes") && name.endsWith(".dex") && !name.contains("/")) {
-          DexScan parsed = parseDex(readAll(zip.getInputStream(e)));
-          if (parsed != null) scans.add(parsed);
-        }
+      for (byte[] raw : DexReader.readApkDexBytes(apk)) {
+        DexScan parsed = parseDex(raw);
+        if (parsed != null) scans.add(parsed);
       }
       if (scans.isEmpty()) return null;
 
@@ -281,13 +249,6 @@ final class LauncherDexScanner {
     return fallback.isFile() ? fallback : null;
   }
 
-  private static byte[] readAll(InputStream in) throws Exception {
-    ByteArrayOutputStream out = new ByteArrayOutputStream(1 << 20);
-    byte[] buf = new byte[32768];
-    for (int n; (n = in.read(buf)) >= 0; ) out.write(buf, 0, n);
-    return out.toByteArray();
-  }
-
   private static List<MethodRef> filterZeroBool(List<MethodRef> list, String ownerFilter) {
     List<MethodRef> out = new ArrayList<>();
     for (MethodRef m : list) {
@@ -299,57 +260,6 @@ final class LauncherDexScanner {
       }
     }
     return out;
-  }
-
-  private static final class MethodRef {
-    final String owner, name, ret;
-    final String[] params;
-    private final int hash;
-
-    MethodRef(String owner, String name, String[] params, String ret) {
-      this.owner = owner;
-      this.name = name;
-      this.params = params;
-      this.ret = ret;
-      this.hash = Objects.hash(owner, name, ret, Arrays.hashCode(params));
-    }
-
-    @Override
-    public int hashCode() {
-      return hash;
-    }
-
-    @Override
-    public boolean equals(Object o) {
-      if (this == o) return true;
-      if (!(o instanceof MethodRef)) return false;
-      MethodRef m = (MethodRef) o;
-      return owner.equals(m.owner)
-          && name.equals(m.name)
-          && ret.equals(m.ret)
-          && Arrays.equals(params, m.params);
-    }
-  }
-
-  private static final class FieldRef {
-    final String owner, name;
-
-    FieldRef(String owner, String name) {
-      this.owner = owner;
-      this.name = name;
-    }
-
-    @Override
-    public int hashCode() {
-      return Objects.hash(owner, name);
-    }
-
-    @Override
-    public boolean equals(Object o) {
-      if (!(o instanceof FieldRef)) return false;
-      FieldRef f = (FieldRef) o;
-      return owner.equals(f.owner) && name.equals(f.name);
-    }
   }
 
   private static final class MethodScan {
@@ -371,386 +281,176 @@ final class LauncherDexScanner {
   }
 
   private static final class DexScan {
-    final byte[] dex;
-    final ByteBuffer bb;
-    final MethodRef[] methods;
-    final FieldRef[] fields;
-    final int clsSize, clsOff;
+    final DexReader dex;
     MethodScan handleScan;
     final List<MethodScan> starters = new ArrayList<>();
     final List<MethodScan> observers = new ArrayList<>();
     final List<MethodScan> cuiChecks = new ArrayList<>();
     final List<MethodScan> longPresses = new ArrayList<>();
 
-    DexScan(byte[] dex, ByteBuffer bb, MethodRef[] methods, FieldRef[] fields, int clsSize, int clsOff) {
+    DexScan(DexReader dex) {
       this.dex = dex;
-      this.bb = bb;
-      this.methods = methods;
-      this.fields = fields;
-      this.clsSize = clsSize;
-      this.clsOff = clsOff;
     }
 
     void collectCallers(Set<MethodRef> targets, Set<MethodRef> out) {
-      BitSet targetIds = new BitSet(methods.length);
+      BitSet targetIds = new BitSet(dex.methSize);
       boolean any = false;
-      for (int i = 0; i < methods.length; i++) {
-        if (targets.contains(methods[i])) {
-          targetIds.set(i);
+      for (MethodRef t : targets) {
+        int id = dex.findMethodId(t.owner, t.name, t.params, t.ret);
+        if (id >= 0) {
+          targetIds.set(id);
           any = true;
         }
       }
       if (!any) return;
-      int[] off = new int[1];
-      for (int ci = 0; ci < clsSize; ci++) {
-        int cdOff = bb.getInt(clsOff + ci * 32 + 24);
-        if (cdOff <= 0 || cdOff >= dex.length) continue;
-        off[0] = cdOff;
-        int sfCnt = uleb(dex, off);
-        int ifCnt = uleb(dex, off);
-        int dmCnt = uleb(dex, off);
-        int vmCnt = uleb(dex, off);
-        if (sfCnt < 0 || ifCnt < 0 || dmCnt < 0 || vmCnt < 0) continue;
-        boolean bad = false;
-        for (int k = 0; k < sfCnt + ifCnt; k++) {
-          if (uleb(dex, off) < 0 || uleb(dex, off) < 0) {
-            bad = true;
-            break;
-          }
-        }
-        if (bad) continue;
-        for (int pass = 0; pass < 2 && !bad; pass++) {
-          int count = pass == 0 ? dmCnt : vmCnt;
-          int mid = 0;
-          for (int k = 0; k < count; k++) {
-            int delta = uleb(dex, off);
-            int access = uleb(dex, off);
-            int codeOff = uleb(dex, off);
-            if (delta < 0 || access < 0 || codeOff < 0) {
-              bad = true;
-              break;
-            }
-            mid += delta;
-            if (codeOff == 0 || mid < 0 || mid >= methods.length) continue;
-            MethodRef self = methods[mid];
-            if ("<clinit>".equals(self.name)) continue;
-            if (invokesAny(bb, codeOff, targetIds)) out.add(self);
-          }
-        }
-      }
+      int clinitSid = dex.findStringId("<clinit>");
+      dex.forEachClass(
+          (classTypeIdx, accessFlags, interfacesOff, srcStrIdx, cdOff) ->
+              dex.forEachMethod(
+                  cdOff,
+                  (mid, access, codeOff) -> {
+                    if (dex.methodNameIdx(mid) == clinitSid) return;
+                    boolean[] hit = {false};
+                    dex.scanCode(
+                        codeOff,
+                        new DexReader.CodeVisitor() {
+                          @Override
+                          public void onInvoke(int op, int invMid) {
+                            if (targetIds.get(invMid)) hit[0] = true;
+                          }
+
+                          @Override
+                          public boolean stop() {
+                            return hit[0];
+                          }
+                        });
+                    if (hit[0]) {
+                      MethodRef self = dex.methodRef(mid);
+                      if (self != null) out.add(self);
+                    }
+                  }));
     }
   }
 
-  private static boolean validTable(int len, int size, int off, int elemBytes) {
-    if (size < 0) return false;
-    if (size == 0) return true;
-    if (off < 0) return false;
-    return (long) off + (long) size * elemBytes <= len;
-  }
+  private static DexScan parseDex(byte[] raw) {
+    DexReader dex = DexReader.parse(raw);
+    if (dex == null) return null;
 
-  private static DexScan parseDex(byte[] dex) {
-    if (dex == null || dex.length < 112) return null;
-    if (dex[0] != 'd' || dex[1] != 'e' || dex[2] != 'x' || dex[3] != '\n') return null;
-    ByteBuffer bb = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN);
-    int strSize = bb.getInt(56), strOff = bb.getInt(60);
-    int typeSize = bb.getInt(64), typeOff = bb.getInt(68);
-    int protoSize = bb.getInt(72), protoOff = bb.getInt(76);
-    int fieldSize = bb.getInt(80), fieldOff = bb.getInt(84);
-    int methSize = bb.getInt(88), methOff = bb.getInt(92);
-    int clsSize = bb.getInt(96), clsOff = bb.getInt(100);
-    if (!validTable(dex.length, strSize, strOff, 4)
-        || !validTable(dex.length, typeSize, typeOff, 4)
-        || !validTable(dex.length, protoSize, protoOff, 12)
-        || !validTable(dex.length, fieldSize, fieldOff, 8)
-        || !validTable(dex.length, methSize, methOff, 8)
-        || !validTable(dex.length, clsSize, clsOff, 32)) {
-      return null;
+    int sidStart = dex.findStringId(STR_START);
+    int sidCorner = dex.findStringId(STR_CORNER);
+    int sidCuiCheck = dex.findStringId(STR_CUI_CHECK);
+    int sidCuiLp = dex.findStringId(STR_CUI_LONG_PRESS);
+    int handleMid = dex.findMethodId(HANDLE_DESC, HANDLE_METHOD, new String[0], "Z");
+    if (handleMid < 0 && sidStart < 0 && sidCorner < 0 && sidCuiCheck < 0 && sidCuiLp < 0) {
+      return new DexScan(dex);
     }
 
-    String[] strings = new String[strSize];
-    int sidStart = -1, sidCorner = -1, sidCuiCheck = -1, sidCuiLp = -1;
-    int[] pos = new int[1];
-    for (int i = 0; i < strSize; i++) {
-      int so = bb.getInt(strOff + i * 4);
-      if (so < 0 || so >= dex.length) return null;
-      pos[0] = so;
-      if (uleb(dex, pos) < 0) return null; // utf16 len
-      int start = pos[0];
-      int end = start;
-      while (end < dex.length && dex[end] != 0) end++;
-      String s = new String(dex, start, end - start, StandardCharsets.UTF_8);
-      strings[i] = s;
-      if (STR_START.equals(s)) sidStart = i;
-      else if (STR_CORNER.equals(s)) sidCorner = i;
-      else if (STR_CUI_CHECK.equals(s)) sidCuiCheck = i;
-      else if (STR_CUI_LONG_PRESS.equals(s)) sidCuiLp = i;
-    }
+    int boolTid = dex.findTypeId("Z");
+    int intTid = dex.findTypeId("I");
+    int voidTid = dex.findTypeId("V");
+    int ctxTid = dex.findTypeId("Landroid/content/Context;");
+    int motionTid = dex.findTypeId("Landroid/view/MotionEvent;");
+    int onLongPressSid = dex.findStringId("onLongPress");
 
-    String[] types = new String[typeSize];
-    for (int i = 0; i < typeSize; i++) {
-      int dIdx = bb.getInt(typeOff + i * 4);
-      if (dIdx < 0 || dIdx >= strSize) return null;
-      types[i] = strings[dIdx];
-    }
+    int[] starterParams = (intTid >= 0 && ctxTid >= 0) ? new int[] {intTid, ctxTid} : null;
+    int[] observerParams = ctxTid >= 0 ? new int[] {ctxTid} : null;
+    int[] motionParams = motionTid >= 0 ? new int[] {motionTid} : null;
 
-    String[][] protoParams = new String[protoSize][];
-    String[] protoRet = new String[protoSize];
-    String[] empty = new String[0];
-    for (int i = 0; i < protoSize; i++) {
-      int base = protoOff + i * 12;
-      int rIdx = bb.getInt(base + 4);
-      if (rIdx < 0 || rIdx >= typeSize) return null;
-      protoRet[i] = types[rIdx];
-      int pOff = bb.getInt(base + 8);
-      if (pOff == 0) {
-        protoParams[i] = empty;
-      } else {
-        if (pOff < 0 || pOff + 4 > dex.length) return null;
-        int psz = bb.getInt(pOff);
-        if (psz < 0 || (long) pOff + 4L + (long) psz * 2L > dex.length) return null;
-        String[] ps = new String[psz];
-        for (int k = 0; k < psz; k++) {
-          int pt = bb.getShort(pOff + 4 + k * 2) & 0xffff;
-          if (pt >= typeSize) return null;
-          ps[k] = types[pt];
-        }
-        protoParams[i] = ps;
-      }
-    }
+    DexScan scan = new DexScan(dex);
+    dex.forEachClass(
+        (classTypeIdx, accessFlags, interfacesOff, srcStrIdx, cdOff) ->
+            dex.forEachMethod(
+                cdOff,
+                (mid, access, codeOff) -> {
+                  int pid = dex.methodProtoIdx(mid);
+                  boolean isHandle = mid == handleMid;
+                  boolean maybeStarter =
+                      sidStart >= 0
+                          && starterParams != null
+                          && voidTid >= 0
+                          && dex.protoMatches(pid, starterParams, voidTid);
+                  boolean maybeObserver =
+                      sidCorner >= 0
+                          && observerParams != null
+                          && intTid >= 0
+                          && dex.protoMatches(pid, observerParams, intTid);
+                  boolean maybeCuiCheck =
+                      sidCuiCheck >= 0
+                          && boolTid >= 0
+                          && dex.protoRetTypeIdx(pid) == boolTid;
+                  boolean maybeLongPress =
+                      sidCuiLp >= 0
+                          && onLongPressSid >= 0
+                          && motionParams != null
+                          && dex.methodNameIdx(mid) == onLongPressSid
+                          && dex.protoParamCount(pid) == 1
+                          && dex.protoParamTypeIdx(pid, 0) == motionTid;
+                  if (!isHandle
+                      && !maybeStarter
+                      && !maybeObserver
+                      && !maybeCuiCheck
+                      && !maybeLongPress) {
+                    return;
+                  }
 
-    MethodRef[] methods = new MethodRef[methSize];
-    for (int i = 0; i < methSize; i++) {
-      int base = methOff + i * 8;
-      int cIdx = bb.getShort(base) & 0xffff;
-      int pIdx = bb.getShort(base + 2) & 0xffff;
-      int nIdx = bb.getInt(base + 4);
-      if (cIdx >= typeSize || pIdx >= protoSize || nIdx < 0 || nIdx >= strSize) return null;
-      methods[i] = new MethodRef(types[cIdx], strings[nIdx], protoParams[pIdx], protoRet[pIdx]);
-    }
+                  int mask = scanStrings(dex, codeOff, sidStart, sidCorner, sidCuiCheck, sidCuiLp);
+                  boolean hitStart = maybeStarter && (mask & 1) != 0;
+                  boolean hitObs = maybeObserver && (mask & 2) != 0;
+                  boolean hitCui = maybeCuiCheck && (mask & 4) != 0;
+                  boolean hitLp = maybeLongPress && (mask & 8) != 0;
+                  if (!isHandle && !hitStart && !hitObs && !hitCui && !hitLp) return;
 
-    FieldRef[] fields = new FieldRef[fieldSize];
-    for (int i = 0; i < fieldSize; i++) {
-      int base = fieldOff + i * 8;
-      int cIdx = bb.getShort(base) & 0xffff;
-      int nIdx = bb.getInt(base + 4);
-      if (cIdx >= typeSize || nIdx < 0 || nIdx >= strSize) return null;
-      fields[i] = new FieldRef(types[cIdx], strings[nIdx]);
-    }
-
-    DexScan scan = new DexScan(dex, bb, methods, fields, clsSize, clsOff);
-    int[] off = new int[1];
-    for (int ci = 0; ci < clsSize; ci++) {
-      int cdOff = bb.getInt(clsOff + ci * 32 + 24);
-      if (cdOff <= 0 || cdOff >= dex.length) continue;
-      off[0] = cdOff;
-      int sfCnt = uleb(dex, off);
-      int ifCnt = uleb(dex, off);
-      int dmCnt = uleb(dex, off);
-      int vmCnt = uleb(dex, off);
-      if (sfCnt < 0 || ifCnt < 0 || dmCnt < 0 || vmCnt < 0) continue;
-      boolean bad = false;
-      for (int k = 0; k < sfCnt + ifCnt; k++) {
-        if (uleb(dex, off) < 0 || uleb(dex, off) < 0) {
-          bad = true;
-          break;
-        }
-      }
-      if (bad) continue;
-      for (int pass = 0; pass < 2 && !bad; pass++) {
-        int count = pass == 0 ? dmCnt : vmCnt;
-        int mid = 0;
-        for (int k = 0; k < count; k++) {
-          int delta = uleb(dex, off);
-          int access = uleb(dex, off);
-          int codeOff = uleb(dex, off);
-          if (delta < 0 || access < 0 || codeOff < 0) {
-            bad = true;
-            break;
-          }
-          mid += delta;
-          if (codeOff == 0 || mid < 0 || mid >= methSize) continue;
-          MethodRef self = methods[mid];
-          boolean isHandle =
-              HANDLE_DESC.equals(self.owner)
-                  && HANDLE_METHOD.equals(self.name)
-                  && self.params.length == 0
-                  && "Z".equals(self.ret);
-          boolean maybeStarter =
-              sidStart >= 0
-                  && self.params.length == 2
-                  && "I".equals(self.params[0])
-                  && "Landroid/content/Context;".equals(self.params[1])
-                  && "V".equals(self.ret);
-          boolean maybeObserver =
-              sidCorner >= 0
-                  && self.params.length == 1
-                  && "Landroid/content/Context;".equals(self.params[0])
-                  && "I".equals(self.ret);
-          boolean maybeCuiCheck = sidCuiCheck >= 0 && "Z".equals(self.ret);
-          boolean maybeLongPress =
-              sidCuiLp >= 0
-                  && "onLongPress".equals(self.name)
-                  && self.params.length == 1
-                  && "Landroid/view/MotionEvent;".equals(self.params[0]);
-          if (!isHandle && !maybeStarter && !maybeObserver && !maybeCuiCheck && !maybeLongPress)
-            continue;
-
-          int mask = scanStrings(bb, codeOff, sidStart, sidCorner, sidCuiCheck, sidCuiLp);
-          if (isHandle) {
-            scan.handleScan = fullScan(bb, codeOff, self, methods, fields);
-          }
-          if (maybeStarter && (mask & 1) != 0) {
-            scan.starters.add(fullScan(bb, codeOff, self, methods, fields));
-          }
-          if (maybeObserver && (mask & 2) != 0) {
-            scan.observers.add(fullScan(bb, codeOff, self, methods, fields));
-          }
-          if (maybeCuiCheck && (mask & 4) != 0) {
-            scan.cuiChecks.add(fullScan(bb, codeOff, self, methods, fields));
-          }
-          if (maybeLongPress && (mask & 8) != 0) {
-            scan.longPresses.add(fullScan(bb, codeOff, self, methods, fields));
-          }
-        }
-      }
-    }
+                  MethodRef self = dex.methodRef(mid);
+                  if (self == null) return;
+                  MethodScan full = fullScan(dex, codeOff, self);
+                  if (isHandle) scan.handleScan = full;
+                  if (hitStart) scan.starters.add(full);
+                  if (hitObs) scan.observers.add(full);
+                  if (hitCui) scan.cuiChecks.add(full);
+                  if (hitLp) scan.longPresses.add(full);
+                }));
     return scan;
   }
 
-  private static int payloadStep(ByteBuffer bb, int base, int i, int insnsSize, int u) {
-    if (u == 0x0100) {
-      if (i + 2 > insnsSize) return -1;
-      int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
-      long step = (long) sz * 2L + 4L;
-      return (step <= 0 || i + step > insnsSize) ? -1 : (int) step;
-    }
-    if (u == 0x0200) {
-      if (i + 2 > insnsSize) return -1;
-      int sz = bb.getShort(base + (i + 1) * 2) & 0xffff;
-      long step = (long) sz * 4L + 2L;
-      return (step <= 0 || i + step > insnsSize) ? -1 : (int) step;
-    }
-    if (u == 0x0300) {
-      if (i + 4 > insnsSize) return -1;
-      int ew = bb.getShort(base + (i + 1) * 2) & 0xffff;
-      int cnt = bb.getInt(base + (i + 2) * 2);
-      if (cnt < 0) return -1;
-      long step = ((long) cnt * (long) ew + 1L) / 2L + 4L;
-      return (step <= 0 || i + step > insnsSize) ? -1 : (int) step;
-    }
-    return 0;
+  private static int scanStrings(DexReader dex, int codeOff, int s0, int s1, int s2, int s3) {
+    int[] mask = {0};
+    dex.scanCode(
+        codeOff,
+        new DexReader.CodeVisitor() {
+          @Override
+          public void onString(int sid) {
+            if (sid == s0) mask[0] |= 1;
+            else if (sid == s1) mask[0] |= 2;
+            else if (sid == s2) mask[0] |= 4;
+            else if (sid == s3) mask[0] |= 8;
+          }
+        });
+    return mask[0];
   }
 
-  private static int scanStrings(ByteBuffer bb, int codeOff, int s0, int s1, int s2, int s3) {
-    if (codeOff <= 0 || codeOff + 16 > bb.limit()) return 0;
-    int insnsSize = bb.getInt(codeOff + 12);
-    int base = codeOff + 16;
-    if (insnsSize <= 0 || (long) base + (long) insnsSize * 2L > bb.limit()) return 0;
-    int mask = 0;
-    int i = 0;
-    while (i < insnsSize) {
-      int u = bb.getShort(base + i * 2) & 0xffff;
-      int pStep = payloadStep(bb, base, i, insnsSize, u);
-      if (pStep < 0) break;
-      if (pStep > 0) {
-        i += pStep;
-        continue;
-      }
-      int op = u & 0xff;
-      int len = OP_LEN[op];
-      if (i + len > insnsSize) break;
-      if (op == 0x1a || op == 0x1b) {
-        int sid = op == 0x1a ? (bb.getShort(base + (i + 1) * 2) & 0xffff) : bb.getInt(base + (i + 1) * 2);
-        if (sid == s0) mask |= 1;
-        else if (sid == s1) mask |= 2;
-        else if (sid == s2) mask |= 4;
-        else if (sid == s3) mask |= 8;
-      }
-      i += len;
-    }
-    return mask;
-  }
-
-  private static boolean invokesAny(ByteBuffer bb, int codeOff, BitSet targetIds) {
-    if (codeOff <= 0 || codeOff + 16 > bb.limit()) return false;
-    int insnsSize = bb.getInt(codeOff + 12);
-    int base = codeOff + 16;
-    if (insnsSize <= 0 || (long) base + (long) insnsSize * 2L > bb.limit()) return false;
-    int i = 0;
-    while (i < insnsSize) {
-      int u = bb.getShort(base + i * 2) & 0xffff;
-      int pStep = payloadStep(bb, base, i, insnsSize, u);
-      if (pStep < 0) break;
-      if (pStep > 0) {
-        i += pStep;
-        continue;
-      }
-      int op = u & 0xff;
-      int len = OP_LEN[op];
-      if (i + len > insnsSize) break;
-      if ((op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78)) {
-        int mid = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        if (targetIds.get(mid)) return true;
-      }
-      i += len;
-    }
-    return false;
-  }
-
-  private static MethodScan fullScan(
-      ByteBuffer bb, int codeOff, MethodRef self, MethodRef[] methods, FieldRef[] fields) {
+  private static MethodScan fullScan(DexReader dex, int codeOff, MethodRef self) {
     Set<MethodRef> statics = new LinkedHashSet<>();
     Set<MethodRef> instances = new LinkedHashSet<>();
     Set<FieldRef> sgets = new LinkedHashSet<>();
-    if (codeOff <= 0 || codeOff + 16 > bb.limit()) {
-      return new MethodScan(self, Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
-    }
-    int insnsSize = bb.getInt(codeOff + 12);
-    int base = codeOff + 16;
-    if (insnsSize <= 0 || (long) base + (long) insnsSize * 2L > bb.limit()) {
-      return new MethodScan(self, Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
-    }
-    int i = 0;
-    while (i < insnsSize) {
-      int u = bb.getShort(base + i * 2) & 0xffff;
-      int pStep = payloadStep(bb, base, i, insnsSize, u);
-      if (pStep < 0) break;
-      if (pStep > 0) {
-        i += pStep;
-        continue;
-      }
-      int op = u & 0xff;
-      int len = OP_LEN[op];
-      if (i + len > insnsSize) break;
-      if (op == 0x71 || op == 0x77) {
-        int mid = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        if (mid < methods.length) statics.add(methods[mid]);
-      } else if ((op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78)) {
-        int mid = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        if (mid < methods.length) instances.add(methods[mid]);
-      } else if (op >= 0x60 && op <= 0x66) {
-        int fid = bb.getShort(base + (i + 1) * 2) & 0xffff;
-        if (fid < fields.length) sgets.add(fields[fid]);
-      }
-      i += len;
-    }
+    dex.scanCode(
+        codeOff,
+        new DexReader.CodeVisitor() {
+          @Override
+          public void onInvoke(int op, int mid) {
+            MethodRef ref = dex.methodRef(mid);
+            if (ref == null) return;
+            if (op == 0x71 || op == 0x77) statics.add(ref);
+            else instances.add(ref);
+          }
+
+          @Override
+          public void onSget(int fid) {
+            FieldRef ref = dex.fieldRef(fid);
+            if (ref != null) sgets.add(ref);
+          }
+        });
     return new MethodScan(
         self, new ArrayList<>(statics), new ArrayList<>(instances), new ArrayList<>(sgets));
-  }
-
-  private static int uleb(byte[] buf, int[] pos) {
-    int res = 0, shift = 0, p = pos[0];
-    while (p < buf.length && shift < 35) {
-      int b = buf[p++] & 0xff;
-      res |= (b & 0x7f) << shift;
-      if ((b & 0x80) == 0) {
-        pos[0] = p;
-        return res;
-      }
-      shift += 7;
-    }
-    pos[0] = p;
-    return -1;
   }
 
   private static Class<?> resolveClass(ClassLoader cl, String desc) throws ClassNotFoundException {

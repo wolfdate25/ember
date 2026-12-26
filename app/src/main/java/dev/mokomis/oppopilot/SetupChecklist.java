@@ -58,7 +58,9 @@ final class SetupChecklist {
             "Supported tablet",
             "Ember's fixes target one exact tablet and firmware; on anything else they could do"
                 + " harm, so they refuse to run.",
-            "For now Ember only supports the OPPO Pad Mini (OPD2515) on "
+            "For now Ember only supports the OPPO Pad Mini ("
+                + Firmware.SUPPORTED_MODELS_TEXT
+                + ") on "
                 + Firmware.SUPPORTED_TEXT
                 + ". Other ColorOS versions haven't been tested.",
             null,
@@ -70,15 +72,19 @@ final class SetupChecklist {
                   (rom.isEmpty() ? "" : "ColorOS " + rom.replaceFirst("^V", "") + " / ")
                       + "Android "
                       + Build.VERSION.RELEASE;
-              if (!Firmware.MODEL.equals(Build.MODEL)
-                  || !Firmware.supportedSdk(Build.VERSION.SDK_INT))
+              Firmware.Variant variant = Firmware.variant(Build.MODEL);
+              if (variant == null || !Firmware.supportedSdk(Build.VERSION.SDK_INT))
                 return CheckResult.missing(
                     "This is " + Build.MANUFACTURER + " " + Build.MODEL + " on " + os + ".");
+              String tabletLabel =
+                  "OPPO Pad Mini (" + variant.model + " · " + variant.label + ")";
               // Same rule as Shell.guard(), which makes every root operation refuse to run.
               if (rom.isEmpty())
                 return CheckResult.missing(
-                    "OPPO Pad Mini (OPD2515) on " + os + ", but it doesn't report a ColorOS"
-                        + " version. Ember only supports "
+                    tabletLabel
+                        + " on "
+                        + os
+                        + ", but it doesn't report a ColorOS version. Ember only supports "
                         + Firmware.SUPPORTED_TEXT
                         + " for now.");
               if (!Firmware.supported(Build.VERSION.SDK_INT, rom))
@@ -88,7 +94,7 @@ final class SetupChecklist {
                         + ". Ember only supports "
                         + Firmware.SUPPORTED_TEXT
                         + " for now.");
-              return CheckResult.met("OPPO Pad Mini (OPD2515) on " + os + ".");
+              return CheckResult.met(tabletLabel + " on " + os + ".");
             }),
         new Requirement(
             "setup.build",

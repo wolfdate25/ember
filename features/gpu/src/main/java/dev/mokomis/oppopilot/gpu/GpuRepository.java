@@ -20,23 +20,19 @@ public final class GpuRepository {
   public String configureStartup(boolean enabled) throws Exception {
     if (assets == null) throw new IllegalStateException("No GPU boot assets configured");
     String boot = "/data/adb/service.d/oppopilot-gpu.sh";
+    String sha = "/data/adb/oppopilot/gpu/boot.sha";
     String prefix =
         Shell.guard()
             + Shell.lock("gpu")
             + nodes()
             + "D=/data/adb/oppopilot/gpu\nmkdir -p \"$D\"\nchmod 700 \"$D\"\n"
-            + "if [ -e "
-            + boot
-            + " ]; then [ -f \"$D/boot.sha\" ] && [ \"$(sha256sum "
-            + boot
-            + " | cut -d' ' -f1)\" = \"$(cat \"$D/boot.sha\")\" ] || fail 'GPU boot helper changed"
-            + " externally'; fi\n";
+            + BootHook.verifyOptionalSha(boot, sha, "GPU boot helper changed externally");
     if (!enabled)
       return root.run(
           prefix
               + "rm -f "
               + boot
-              + " \"$D/startup-mhz\"\n"
+              + " \"$D/startup-mhz\" \"$D/boot-pending\"\n"
               + "echo 'Startup GPU application disabled; live settings unchanged.'\n");
     return root.run(
         prefix
@@ -48,13 +44,10 @@ public final class GpuRepository {
             + "case \"$mhz\" in 1025|1150|1225) ;; *) fail 'Select a supported manual floor before"
             + " enabling startup';; esac\n"
             + assetsBoot()
-            + "chmod 700 \"$D/boot.next\"\nmv \"$D/boot.next\" "
-            + boot
-            + "\nsha256sum "
-            + boot
-            + " | cut -d' ' -f1 > \"$D/boot.sha\"\n"
+            + BootHook.installFromStaged("/data/adb/oppopilot/gpu/boot.next", boot, sha, "700")
             + "printf '%s' \"$mhz\" > \"$D/startup.next\"\n"
             + "mv \"$D/startup.next\" \"$D/startup-mhz\"\n"
+            + "rm -f \"$D/boot-pending\"\n"
             + "echo 'Current floor staged for startup. No reboot was performed.'\n");
   }
 
@@ -99,11 +92,10 @@ public final class GpuRepository {
     String ifpc = mhz == -1 ? "1" : "0";
     String clearStartup =
         mhz == -1
-            ? "if [ -f /data/adb/service.d/oppopilot-gpu.sh ]; then [ -f"
-                + " /data/adb/oppopilot/gpu/boot.sha ] && [ \"$(sha256sum"
-                + " /data/adb/service.d/oppopilot-gpu.sh | cut -d' ' -f1)\" = \"$(cat"
-                + " /data/adb/oppopilot/gpu/boot.sha)\" ] || fail 'GPU boot helper changed"
-                + " externally'; fi\n"
+            ? BootHook.verifyOptionalSha(
+                "/data/adb/service.d/oppopilot-gpu.sh",
+                "/data/adb/oppopilot/gpu/boot.sha",
+                "GPU boot helper changed externally")
             : "";
     return root.run(
         Shell.guard()
@@ -135,7 +127,8 @@ public final class GpuRepository {
             + ifpc
             + " ] || fail 'GPU readback mismatch; restoring previous values'\n"
             + (mhz == -1
-                ? "rm -f /data/adb/service.d/oppopilot-gpu.sh /data/adb/oppopilot/gpu/startup-mhz\n"
+                ? "rm -f /data/adb/service.d/oppopilot-gpu.sh /data/adb/oppopilot/gpu/startup-mhz"
+                    + " /data/adb/oppopilot/gpu/boot-pending\n"
                 : "")
             + "ok=1\n"
             + "echo 'GPU settings applied and verified. They reset at reboot.'\n");

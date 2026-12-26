@@ -36,8 +36,10 @@ public final class Shell {
     return "set -eu\n"
         + "fail() { echo \"$*\" >&2; exit 1; }\n"
         + "[ \"$(id -u)\" = 0 ] || fail 'Root required'\n"
-        + "[ \"$(getprop ro.product.model)\" = OPD2515 ] || fail 'Only OPD2515 is"
-        + " supported'\n"
+        + Firmware.modelShellTest()
+        + " || fail 'Only "
+        + Firmware.SUPPORTED_MODELS_TEXT
+        + " is supported'\n"
         + Firmware.shellTest()
         + " || fail 'Only "
         + Firmware.SUPPORTED_TEXT
@@ -116,21 +118,43 @@ public final class Shell {
    * never runs a full reboot; on a temporary root that would lose root. {@code manual} is shown on
    * refusal.
    */
+  /**
+   * Resolves the KernelSU CLI binary across both permanent KernelSU ({@code /data/adb/ksud} or
+   * {@code /data/adb/ksu/bin/ksud}) and late-loaded/temporary root installations. Sets {@code
+   * $KSUD} or fails with {@code failMsg}.
+   */
+  public static String resolveKsud(String failMsg) {
+    return "KSUD=''\n"
+        + "for _k in /data/adb/ksud /data/adb/ksu/bin/ksud; do\n"
+        + " if [ -x \"$_k\" ]; then KSUD=\"$_k\"; break; fi\n"
+        + "done\n"
+        + "[ -n \"$KSUD\" ] || fail "
+        + quote(failMsg)
+        + "\n";
+  }
+
+  /** Resolves KernelSU/APatch BusyBox into {@code $BB} (empty if unavailable). */
+  public static String resolveBusybox() {
+    return "BB=''\n"
+        + "for _b in /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do\n"
+        + " if [ -x \"$_b\" ]; then BB=\"$_b\"; break; fi\n"
+        + "done\n";
+  }
+
   public static String softReboot(String manual) {
-    String ksud = "/data/adb/ksud";
-    String bb = "/data/adb/ksu/bin/busybox";
     String bmsHookDir = "/data/adb/emulated-soft-reboot.d";
     String bmsHook = bmsHookDir + "/oppopilot-boot-monitor.sh";
     String how = manual.replace("'", "");
     return guard()
-        + "[ -x " + ksud + " ] || fail 'KernelSU tools not found. " + how + "'\n"
-        + ksud + " help soft-reboot >/dev/null 2>&1 || fail 'This KernelSU has no soft reboot"
+        + resolveKsud("KernelSU tools not found. " + how)
+        + resolveBusybox()
+        + "\"$KSUD\" help soft-reboot >/dev/null 2>&1 || fail 'This KernelSU has no soft reboot"
         + " command. " + how + "'\n"
-        + "KU=$(" + ksud + " -V 2>/dev/null | grep -oE 'uapi:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | head -n 1 || true)\n"
-        + "KI=$(" + ksud + " debug info 2>/dev/null | grep -oE '^uapi_version:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | head -n 1 || true)\n"
+        + "KU=$(\"$KSUD\" -V 2>/dev/null | grep -oE 'uapi:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | head -n 1 || true)\n"
+        + "KI=$(\"$KSUD\" debug info 2>/dev/null | grep -oE '^uapi_version:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | head -n 1 || true)\n"
         + "EMULATE=0\n"
         + "if [ -n \"$KU\" ] && [ -n \"$KI\" ] && [ \"$KU\" != \"$KI\" ]; then\n"
-        + "  [ -x " + bb + " ] || fail 'KernelSU UAPI mismatch (ksud='$KU', kernel='$KI') and busybox not found. " + how + "'\n"
+        + "  [ -n \"$BB\" ] || fail 'KernelSU UAPI mismatch (ksud='$KU', kernel='$KI') and busybox not found. " + how + "'\n"
         + "  EMULATE=1\n"
         + "fi\n"
         + "if [ -d /data/adb ] && [ ! -L " + bmsHookDir + " ] && [ ! -L " + bmsHook + " ]; then\n"
@@ -143,33 +167,34 @@ public final class Shell {
         + "  mv -f " + bmsHook + ".tmp " + bmsHook + " 2>/dev/null || rm -f " + bmsHook + ".tmp 2>/dev/null || true\n"
         + "fi\n"
         + "setsid sh -c 'sleep 1; "
+        + "KSUD=\"$2\"; BB=\"$3\"; "
         + "for p in $(pidof vectord 2>/dev/null); do kill -9 \"$p\" 2>/dev/null || true; done; "
         + "rm -f /data/adb/lspd/.cli_sock 2>/dev/null || true; "
         + "if [ \"$1\" != 1 ]; then "
         + RESET_BOOT_MONITOR
-        + "exec " + ksud + " soft-reboot; fi; "
+        + "exec \"$KSUD\" soft-reboot; fi; "
         + "export ASH_STANDALONE=1; "
         + "export PATH=/data/adb/ksu/bin:/system/bin:/vendor/bin:$PATH; "
         + "/data/adb/ksu/bin/resetprop sys.boot_completed 0 2>/dev/null || setprop sys.boot_completed 0; "
         + "for d in /data/adb/modules/*; do "
         + "[ -d \"$d\" ] && [ ! -f \"$d/disable\" ] && [ ! -f \"$d/remove\" ] || continue; "
-        + "[ -f \"$d/emulated-soft-reboot.sh\" ] && " + bb + " sh \"$d/emulated-soft-reboot.sh\" || true; "
+        + "[ -f \"$d/emulated-soft-reboot.sh\" ] && \"$BB\" sh \"$d/emulated-soft-reboot.sh\" || true; "
         + "done; "
         + "stop; "
         + "i=0; while [ $i -lt 30 ]; do pidof zygote64 >/dev/null 2>&1 || break; sleep 0.2; i=$((i + 1)); done; "
         + RESET_BOOT_MONITOR
         + "for d in /data/adb/modules/*; do "
         + "[ -d \"$d\" ] && [ ! -f \"$d/disable\" ] && [ ! -f \"$d/remove\" ] || continue; "
-        + "[ -f \"$d/post-fs-data.sh\" ] && " + bb + " sh \"$d/post-fs-data.sh\" || true; "
+        + "[ -f \"$d/post-fs-data.sh\" ] && \"$BB\" sh \"$d/post-fs-data.sh\" || true; "
         + "done; "
         + "start; sleep 0.2; "
         + "for d in /data/adb/modules/*; do "
         + "[ -d \"$d\" ] && [ ! -f \"$d/disable\" ] && [ ! -f \"$d/remove\" ] || continue; "
-        + "[ -f \"$d/service.sh\" ] && " + bb + " sh \"$d/service.sh\" </dev/null >/dev/null 2>&1 & "
+        + "[ -f \"$d/service.sh\" ] && \"$BB\" sh \"$d/service.sh\" </dev/null >/dev/null 2>&1 & "
         + "done; "
         + "for s in /data/adb/service.d/*.sh; do "
-        + "[ -f \"$s\" ] && " + bb + " sh \"$s\" </dev/null >/dev/null 2>&1 & "
-        + "done' _ \"$EMULATE\" </dev/null >/dev/null 2>&1 &\n"
+        + "[ -f \"$s\" ] && \"$BB\" sh \"$s\" </dev/null >/dev/null 2>&1 & "
+        + "done' _ \"$EMULATE\" \"$KSUD\" \"$BB\" </dev/null >/dev/null 2>&1 &\n"
         + "echo started\n";
   }
 

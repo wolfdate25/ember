@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.mokomis.oppopilot.stylus;
 
+import dev.mokomis.oppopilot.core.PropStore;
 import dev.mokomis.oppopilot.core.RootExecutor;
 import dev.mokomis.oppopilot.core.Shell;
 import java.io.IOException;
@@ -82,7 +83,7 @@ public final class StylusRepository {
                 + "elif [ -f \"$S\" ]; then base64 \"$S\" | tr -d '\\n'; "
                 + "else printf ABSENT; fi\n"
                 + "echo\n"
-                + "getprop | grep '^\\[persist\\.ember\\.stylus\\.p\\.' || true\n");
+                + PropStore.readPrefixScript("persist.ember.stylus.p."));
     String[] lines = out.split("\\n");
     if (lines.length < 1 || lines[0].equals("ABSENT") || lines[0].trim().isEmpty()) {
       throw new IOException("Touch scene config not found on device");
@@ -92,15 +93,10 @@ public final class StylusRepository {
     cachedManaged = new LinkedHashSet<>(new TouchScenePolicy(currentXml).managedPackages());
 
     propFlags.clear();
-    for (int i = 1; i < lines.length; i++) {
-      String line = lines[i].trim();
-      int end = line.indexOf(']');
-      int valStart = line.lastIndexOf('[');
-      if (end > 1 && valStart > end && line.endsWith("]")) {
-        String key = line.substring(1, end);
-        String val = line.substring(valStart + 1, line.length() - 1).trim();
-        propFlags.put(key, "1".equals(val));
-      }
+    StringBuilder propsBlock = new StringBuilder();
+    for (int i = 1; i < lines.length; i++) propsBlock.append(lines[i]).append('\n');
+    for (Map.Entry<String, String> e : PropStore.parseGetprop(propsBlock.toString()).entrySet()) {
+      propFlags.put(e.getKey(), "1".equals(e.getValue()));
     }
     loaded = true;
   }
@@ -180,8 +176,7 @@ public final class StylusRepository {
             + "chcon --reference=\"$D\" \"$TMP\" 2>/dev/null || true\n"
             + "mv \"$TMP\" \"$D\"\n"
             + "printf '%s' '" + nextHash + "' > \"$R/expected\"\n"
-            + "setprop " + key + " " + propVal + "\n"
-            + "[ \"$(getprop " + key + ")\" = '" + propVal + "' ] || fail 'Stylus property write failed'\n"
+            + PropStore.setScript(key, propVal, "Stylus property write failed")
             + "am force-stop com.oplus.gesture >/dev/null 2>&1 || true\n"
             + "sleep 1\n"
             + "am start-service -n com.oplus.gesture/.effecttouch.EffectTouchService >/dev/null 2>&1 || true\n"
@@ -268,8 +263,7 @@ public final class StylusRepository {
     root.run(
         Shell.guard()
             + Shell.lock("stylus")
-            + "setprop " + StylusSettings.UAH_BOOST + " " + val + "\n"
-            + "[ \"$(getprop " + StylusSettings.UAH_BOOST + ")\" = '" + val + "' ] || fail 'Property write failed'\n"
+            + PropStore.setScript(StylusSettings.UAH_BOOST, val, "Property write failed")
             + "echo ok\n");
     return "Saved.";
   }

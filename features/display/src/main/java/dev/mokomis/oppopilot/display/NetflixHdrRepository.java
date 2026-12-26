@@ -242,14 +242,8 @@ public final class NetflixHdrRepository {
     root.run(
         Shell.guard()
             + Shell.lock("display")
-            + "K="
-            + NetflixHdrSettings.PROP
-            + "\nold=$(getprop \"$K\")\n"
-            + "setprop \"$K\" "
-            + Shell.quote(value)
-            + "\n[ \"$(getprop \"$K\")\" = "
-            + Shell.quote(value)
-            + " ] || { setprop \"$K\" \"$old\"; fail 'Could not save Netflix HDR preset.'; }\n"
+            + PropStore.setScript(
+                NetflixHdrSettings.PROP, value, "Could not save Netflix HDR preset.")
             + "am force-stop "
             + NETFLIX
             + " 2>/dev/null || true\n"
@@ -270,14 +264,8 @@ public final class NetflixHdrRepository {
     root.run(
         Shell.guard()
             + Shell.lock("display")
-            + "K="
-            + NetflixHdrSettings.HEVC_PROP
-            + "\nold=$(getprop \"$K\")\n"
-            + "setprop \"$K\" "
-            + Shell.quote(value)
-            + "\n[ \"$(getprop \"$K\")\" = "
-            + Shell.quote(value)
-            + " ] || { setprop \"$K\" \"$old\"; fail 'Could not save Netflix HEVC setting.'; }\n"
+            + PropStore.setScript(
+                NetflixHdrSettings.HEVC_PROP, value, "Could not save Netflix HEVC setting.")
             + "am force-stop "
             + NETFLIX
             + " 2>/dev/null || true\n"

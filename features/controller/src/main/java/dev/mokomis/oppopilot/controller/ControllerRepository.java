@@ -36,12 +36,8 @@ public final class ControllerRepository {
   }
 
   private String ownership() {
-    return "[ -f \"$C/ready\" ] || fail 'Install/adopt the managed daemon first'\n[ -f "
-        + BOOT
-        + " ] && [ \"$(sha256sum "
-        + BOOT
-        + " | cut -d' ' -f1)\" = \"$(cat \"$C/boot.sha\")\" ] || fail 'Controller boot helper"
-        + " changed externally'\n";
+    return "[ -f \"$C/ready\" ] || fail 'Install/adopt the managed daemon first'\n"
+        + BootHook.requireOwnedSha(BOOT, C + "/boot.sha", "Controller boot helper changed externally");
   }
 
   public String inspect() throws Exception {

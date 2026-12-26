@@ -109,9 +109,7 @@ public final class ThemeStoreRepository {
           root.run(
               Shell.guard()
                   + "echo @@props\n"
-                  + "getprop | grep '^\\["
-                  + ThemeStoreSettings.PREFIX.replace(".", "\\.")
-                  + "' || true\n"
+                  + PropStore.readPrefixScript(ThemeStoreSettings.PREFIX)
                   + "echo @@app\n"
                   + "if pm list packages -e "
                   + THEMESTORE
@@ -188,15 +186,11 @@ public final class ThemeStoreRepository {
     StringBuilder script =
         new StringBuilder(Shell.guard())
             .append(Shell.lock("themestore"))
-            .append("K=")
-            .append(key)
-            .append("\nV=")
-            .append(value)
-            .append("\nold=$(getprop \"$K\")\n")
-            .append("setprop \"$K\" \"$V\"\n")
             .append(
-                "[ \"$(getprop \"$K\")\" = \"$V\" ] || { setprop \"$K\" \"$old\"; fail 'The"
-                    + " setting did not save; nothing was changed.'; }\n");
+                PropStore.setScript(
+                    key,
+                    String.valueOf(value),
+                    "The setting did not save; nothing was changed."));
     if (value == 1) {
       script.append("am force-stop ").append(THEMESTORE).append(" 2>/dev/null || true\n");
     }
@@ -209,27 +203,13 @@ public final class ThemeStoreRepository {
 
   /** Clears every Theme Store setting with rollback if any readback fails. */
   public String resetAll() throws Exception {
-    StringBuilder script =
-        new StringBuilder(Shell.guard()).append(Shell.lock("themestore"));
-    StringBuilder rollback = new StringBuilder();
-    for (String key : ThemeStoreSettings.KEYS) {
-      String var = "old_" + key.substring(ThemeStoreSettings.PREFIX.length());
-      script.append(var).append("=$(getprop ").append(key).append(")\n");
-      rollback.append("setprop ").append(key).append(" \"$").append(var).append("\"; ");
-    }
-    script.append("undo() { ").append(rollback).append("}\n");
-    for (String key : ThemeStoreSettings.KEYS) {
-      script
-          .append("setprop ")
-          .append(key)
-          .append(" ''\n[ -z \"$(getprop ")
-          .append(key)
-          .append(")\" ] || { undo; fail 'Could not clear ")
-          .append(key)
-          .append("'; }\n");
-    }
-    script.append("echo reset\n");
-    root.run(script.toString());
+    root.run(
+        Shell.guard()
+            + Shell.lock("themestore")
+            + PropStore.clearAllScript(
+                ThemeStoreSettings.KEYS,
+                "Could not clear Theme Store settings; previous values were put back.")
+            + "echo reset\n");
     return "All Theme Store switches turned off.";
   }
 

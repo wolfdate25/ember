@@ -1,9 +1,9 @@
 id=dev.mokomis.oppopilot
 name=Ember
-version=v1.4.6
-versionCode=22
-author=OPD2515 community test
-description=OPD2515 on ColorOS 17 (OPD2515_17.0.1.201): per-app refresh rate (System Framework), audio volume hooks — finer media volume and disabling the Volume-Up key (System Framework) — and Google integrations — Circle to Search, Hey Google, power-button assistant, Google app protection (System Framework, System UI, System Launcher, Google).
+version=v1.5.0
+versionCode=23
+author=OPD2515/OPD2516 community fork (wolfdate25)
+description=OPPO Pad Mini (OPD2515 CN / OPD2516 Global) on ColorOS 17: per-app refresh rate, audio volume & Vol-Up suppressor, stylus low-latency VRR/UAH, Netflix HDR/HEVC, and China-ROM Google Integrations & HeyTap Theme Store hooks.
 minApiVersion=102
 targetApiVersion=102
 staticScope=true
