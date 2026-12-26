@@ -16,8 +16,8 @@ import java.util.*;
  */
 public final class GoogleFeature implements Feature {
   static final String CAVEAT_RESTART =
-      " Turning a switch on takes effect after a soft reboot; turning it off applies straight"
-          + " away.";
+      " Requires Zygisk Next and Vector (with Ember enabled in Vector). Turning a switch on takes"
+          + " effect after a soft reboot; turning it off applies straight away.";
 
   public static final Fix CTS =
       new Fix(
@@ -115,8 +115,8 @@ public final class GoogleFeature implements Feature {
               + " Choseong app search, calculator, settings shortcuts and Google/Naver/YouTube"
               + " web search) or another installed search app instead. Switching targets restarts"
               + " the launcher immediately—no soft reboot needed once hooks are loaded.",
-          "Needs Ember enabled in Vector with System Launcher in scope. You can keep"
-              + " com.heytap.quicksearchbox suspended.");
+          "Requires Zygisk Next and Vector with Ember enabled for System Launcher and System UI."
+              + " You can keep com.heytap.quicksearchbox suspended.");
 
   public String id() {
     return "google";

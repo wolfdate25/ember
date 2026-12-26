@@ -217,13 +217,20 @@ public final class WifiFeature implements Feature {
     }
 
     void access(LinearLayout card, WifiStatus s) {
-      boolean on = s.bands.equals("7"), off = s.bands.equals("3");
+      boolean on = s.bands.equals("7"), off = s.bands.equals("3"), native6g = s.bands.equals("native");
       Views.statusRow(
           card,
           "Saved setting",
-          on ? Boolean.TRUE : off ? Boolean.FALSE : null,
-          on ? "ON · 2.4 + 5 + 6 GHz" : off ? "OFF · 2.4 + 5 GHz" : "Unknown");
-      Views.caption(card, "Changes take effect after a reboot.");
+          (on || native6g) ? Boolean.TRUE : off ? Boolean.FALSE : null,
+          native6g
+              ? "Native · 6 GHz unrestricted"
+              : on ? "ON · 2.4 + 5 + 6 GHz" : off ? "OFF · 2.4 + 5 GHz" : "Unknown");
+      Views.caption(
+          card,
+          native6g
+              ? "No BandCapability=3 restriction in WCNSS_qcom_cfg.ini; 6 GHz is already enabled"
+                  + " natively on this ROM."
+              : "Changes take effect after a reboot.");
       LinearLayout actions = Views.actions(card);
       if (on)
         Views.dangerButton(

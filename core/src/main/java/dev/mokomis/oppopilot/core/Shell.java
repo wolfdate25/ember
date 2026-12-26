@@ -141,6 +141,18 @@ public final class Shell {
         + "done\n";
   }
 
+  /**
+   * Unmounts Vector's bind-mounted {@code dex2oat} wrappers in init's mount namespace before a soft
+   * reboot. Mounts survive userspace soft reboots; if left mounted, the restarted {@code vectord}
+   * binds its wrapper on top of itself and any subsequent APK install triggers infinite self-exec
+   * recursion ({@code --inline-max-code-units=0} × thousands) until Watchdog kills system_server.
+   */
+  private static final String UNMOUNT_VECTOR_DEX2OAT =
+      "for _d in /apex/com.android.art/bin/dex2oat64 /apex/com.android.art/bin/dex2oat32; do "
+          + "_n=0; while grep -q \" $_d \" /proc/1/mounts 2>/dev/null && [ \"$_n\" -lt 4 ]; do "
+          + "/system/bin/nsenter -t 1 -m -- umount -l \"$_d\" 2>/dev/null || umount -l \"$_d\" 2>/dev/null || break; "
+          + "_n=$((_n + 1)); done; done; ";
+
   public static String softReboot(String manual) {
     String bmsHookDir = "/data/adb/emulated-soft-reboot.d";
     String bmsHook = bmsHookDir + "/oppopilot-boot-monitor.sh";
@@ -161,7 +173,7 @@ public final class Shell {
         + "  mkdir -p " + bmsHookDir + " 2>/dev/null || true\n"
         + "  cat > " + bmsHook + ".tmp <<'OPPOPILOT_BMS'\n"
         + "#!/system/bin/sh\n"
-        + RESET_BOOT_MONITOR + "\n"
+        + RESET_BOOT_MONITOR + UNMOUNT_VECTOR_DEX2OAT + "\n"
         + "OPPOPILOT_BMS\n"
         + "  chmod 0755 " + bmsHook + ".tmp 2>/dev/null || true\n"
         + "  mv -f " + bmsHook + ".tmp " + bmsHook + " 2>/dev/null || rm -f " + bmsHook + ".tmp 2>/dev/null || true\n"
@@ -170,6 +182,7 @@ public final class Shell {
         + "KSUD=\"$2\"; BB=\"$3\"; "
         + "for p in $(pidof vectord 2>/dev/null); do kill -9 \"$p\" 2>/dev/null || true; done; "
         + "rm -f /data/adb/lspd/.cli_sock 2>/dev/null || true; "
+        + UNMOUNT_VECTOR_DEX2OAT
         + "if [ \"$1\" != 1 ]; then "
         + RESET_BOOT_MONITOR
         + "exec \"$KSUD\" soft-reboot; fi; "

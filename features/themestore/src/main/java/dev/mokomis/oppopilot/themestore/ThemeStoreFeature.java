@@ -15,9 +15,10 @@ import java.util.*;
  */
 public final class ThemeStoreFeature implements Feature {
   private static final String CAVEAT_LIFECYCLE =
-      " Turning a switch on takes effect the next time Theme Store starts (Ember stops Theme Store"
-          + " on save); turning it off applies immediately. Targets are resolved structurally from"
-          + " the APK's DEX and skipped fail-safe if an update changes an anchor.";
+      " Requires Zygisk Next and Vector (with Ember enabled for Theme Store). Turning a switch on"
+          + " takes effect the next time Theme Store starts (Ember stops Theme Store on save);"
+          + " turning it off applies immediately. Targets are resolved structurally from the APK's"
+          + " DEX and skipped fail-safe if an update changes an anchor.";
 
   public static final Fix REGION =
       new Fix(
@@ -75,10 +76,11 @@ public final class ThemeStoreFeature implements Feature {
               + " install) and GooglePlayUpdateManager update calls. Inside system_server, rejects"
               + " PackageInstaller sessions targeting com.heytap.themestore from non-root/non-shell"
               + " installers while still allowing manual adb/root installs.",
-          "In-app update suppression takes effect on the next Theme Store launch; external"
-              + " PackageInstaller blocking in system_server requires one soft reboot after"
-              + " installing or updating Ember, then toggles live. Turning this off restores"
-              + " updates immediately.");
+          "Requires Zygisk Next and Vector (with Ember enabled for Theme Store and System"
+              + " Framework). In-app update suppression takes effect on the next Theme Store"
+              + " launch; external PackageInstaller blocking in system_server requires one soft"
+              + " reboot after installing or updating Ember, then toggles live. Turning this off"
+              + " restores updates immediately.");
 
   public String id() {
     return "themestore";

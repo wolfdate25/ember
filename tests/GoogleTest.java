@@ -165,6 +165,7 @@ public final class GoogleTest {
     check(soft.contains("sys.system_server.start_count 0"), "resets BootProtector start_count");
     check(soft.contains("stop boot_monitor_service"), "restarts boot_monitor_service to clear in-memory loop counter");
     check(soft.contains("/data/adb/emulated-soft-reboot.d/oppopilot-boot-monitor.sh"), "installs emulated-soft-reboot.d hook for direct KernelSU soft reboots");
+    check(soft.contains("/apex/com.android.art/bin/dex2oat64"), "unmounts stale Vector dex2oat bind mounts before soft reboot");
     System.out.println("GoogleTest passed");
   }
 }

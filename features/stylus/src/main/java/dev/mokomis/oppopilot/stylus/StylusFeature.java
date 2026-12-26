@@ -26,9 +26,9 @@ public final class StylusFeature implements Feature {
               + " VRR VSync phase offset whenever that app is in the foreground.",
           "Third-party app processes are never injected, so anti-tamper apps (such as PairIP)"
               + " stay safe. Touch-IC changes apply immediately without a reboot; the VRR VSync"
-              + " offset requires Ember's updated hook to be loaded in system_server (one soft"
-              + " reboot after install). App-internal stroke prediction (stock Notes's 36 ms ONNX"
-              + " predictor) cannot be injected by the OS.");
+              + " offset requires Zygisk Next and Vector (with Ember enabled for System Framework)"
+              + " and one soft reboot to load. App-internal stroke prediction (stock Notes's 36 ms"
+              + " ONNX predictor) cannot be injected by the OS.");
 
   public static final Fix UAH_BOOST =
       new Fix(
@@ -42,9 +42,10 @@ public final class StylusFeature implements Feature {
           "When enabled, Ember's system_server hook watches stylus down/up events strictly inside"
               + " apps with Stylus enabled in Apps, acquiring UAH event 157 on pen down and"
               + " releasing it on pen lift or app switch.",
-          "Applies only to apps enabled in the Stylus whitelist; other apps are unaffected."
-              + " Slightly increases power draw and warmth during long writing sessions. Takes"
-              + " effect once Ember's hook is loaded in system_server.");
+          "Requires Zygisk Next and Vector (with Ember enabled for System Framework) and one soft"
+              + " reboot to load. Applies only to apps enabled in the Stylus whitelist; other apps"
+              + " are unaffected. Slightly increases power draw and warmth during long writing"
+              + " sessions.");
 
   public String id() {
     return "stylus";
@@ -81,11 +82,16 @@ public final class StylusFeature implements Feature {
         new DashboardControl(
                 "Stylus UAH boost",
                 "Boosts CPU/GPU clocks (UAH 157) only in Stylus-enabled apps",
-                st.uahBoost ? "ON" : "OFF",
+                !st.uahBoost
+                    ? "OFF"
+                    : st.hooksReady
+                        ? "ON"
+                        : !st.hooksKnown ? "Saved · needs Zygisk Next + Vector" : "Saved · needs soft reboot",
                 st.uahBoost,
                 "stylus",
                 "Ember will acquire UAH event 157 on stylus touch only inside apps with Stylus"
-                    + " enabled, and release it on pen lift or app switch.",
+                    + " enabled, and release it on pen lift or app switch. Requires Zygisk Next and"
+                    + " Vector (Ember enabled for System Framework).",
                 "Stops acquiring UAH event 157 during stylus strokes.",
                 repo::setUahBoost)
             .fixes(UAH_BOOST));
@@ -118,6 +124,26 @@ public final class StylusFeature implements Feature {
                       "Touch scene config",
                       null,
                       st.hasBackup ? "Ember override (backup saved)" : "Stock");
+                  Views.statusRow(
+                      appsState,
+                      "System Framework hook (VRR / UAH)",
+                      st.hooksReady ? Boolean.TRUE : Boolean.FALSE,
+                      st.hooksReady
+                          ? "Loaded"
+                          : !st.hooksKnown
+                              ? "Zygisk Next / Vector not detected"
+                              : "Not loaded (enable Ember in Vector & soft reboot)");
+                  if (!st.hooksReady) {
+                    Views.callout(
+                        appsState,
+                        Views.Tone.WARNING,
+                        !st.hooksKnown
+                            ? "Zygisk Next / Vector not detected"
+                            : "Stylus hook not loaded yet",
+                        "Touch-IC config still applies without Vector, but VRR VSync offset and"
+                            + " UAH 157 boost require Zygisk Next and Vector with Ember enabled for"
+                            + " System Framework, followed by a soft reboot.");
+                  }
 
                   uahState.removeAllViews();
                   Views.statusRow(

@@ -53,7 +53,8 @@ public final class AudioFeature implements Feature {
   }
 
   public String description() {
-    return "Low-latency audio paths for the apps you choose, and LHDC for your headphones.";
+    return "Low-latency audio paths, finer media volume, Volume-Up key suppressor, and LHDC for"
+        + " Bluetooth headphones.";
   }
 
   public int icon() {
@@ -72,8 +73,9 @@ public final class AudioFeature implements Feature {
           "Ember's system_server hook rescales just that forced media-key step so the whole range"
               + " is covered in about a hundred presses instead. Nothing else about volume"
               + " changes, and turning it off restores ColorOS's stock stepping.",
-          "This changes only the Volume key step for media; the slider and maximum loudness are"
-              + " unchanged. It applies as soon as Ember's audio hook has loaded.");
+          "Requires Zygisk Next and Vector, with Ember enabled for System Framework, and one soft"
+              + " reboot to load. Changes only the Volume key step for media; the slider and"
+              + " maximum loudness are unchanged. Once loaded, toggles apply right away.");
 
   public static final Fix VOLUP =
       new Fix(
@@ -86,8 +88,9 @@ public final class AudioFeature implements Feature {
           "Ember's system_server hook drops the Volume-Up key before anything acts on it, so the"
               + " key does nothing until you turn this off. Volume-Down and the on-screen slider"
               + " still work. A quick-settings tile toggles the same setting.",
-          "This disables the physical Volume-Up key everywhere while it's on. It takes effect as"
-              + " soon as Ember's audio hook has loaded.");
+          "Requires Zygisk Next and Vector, with Ember enabled for System Framework, and one soft"
+              + " reboot to load. Disables the physical Volume-Up key everywhere while on; once"
+              + " loaded, toggles apply right away.");
 
   public List<Fix> fixes() {
     return Arrays.asList(LOW_LATENCY, LHDC, GRANULAR, VOLUP);
@@ -116,22 +119,31 @@ public final class AudioFeature implements Feature {
         new DashboardControl(
                 "Finer media volume",
                 "The Volume keys move media volume in about 100 fine steps",
-                v.granular() ? "ON" : "OFF",
+                !v.granular()
+                    ? "OFF"
+                    : v.hooksReady
+                        ? "ON"
+                        : !v.hooksKnown ? "Saved · needs Zygisk Next + Vector" : "Saved · needs soft reboot",
                 v.granular(),
                 "audio",
-                "The Volume keys will move media volume in about 100 fine steps. It applies once"
-                    + " Ember's audio hook has loaded.",
+                "The Volume keys will move media volume in about 100 fine steps. Requires Zygisk"
+                    + " Next and Vector (Ember enabled for System Framework).",
                 "ColorOS's stock volume stepping returns.",
                 volume::setGranular)
             .fixes(GRANULAR),
         new DashboardControl(
                 "Disable Volume-Up key",
                 "Drops the Volume-Up key so a controller can't keep pressing it",
-                v.volumeUpDisabled() ? "ON" : "OFF",
+                !v.volumeUpDisabled()
+                    ? "OFF"
+                    : v.hooksReady
+                        ? "ON"
+                        : !v.hooksKnown ? "Saved · needs Zygisk Next + Vector" : "Saved · needs soft reboot",
                 v.volumeUpDisabled(),
                 "audio",
                 "The physical Volume-Up key stops responding; Volume-Down and the on-screen slider"
-                    + " still work. It applies once Ember's audio hook has loaded.",
+                    + " still work. Requires Zygisk Next and Vector (Ember enabled for System"
+                    + " Framework).",
                 "The Volume-Up key works normally again.",
                 volume::setVolumeUpDisabled)
             .fixes(VOLUP));

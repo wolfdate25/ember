@@ -40,10 +40,11 @@ public final class DisplayFeature implements Feature {
               + " identity fields to a Netflix HDR-certified model and independently enable"
               + " Netflix's HEVC hardware codec gate via structural DEX resolution while leaving"
               + " Widevine L1 and real MediaCodec checks untouched. No reboot needed.",
-          "Requires Widevine L1 (keep the bootloader locked) and Netflix in Ember's Vector scope."
-              + " The HEVC hardware codec toggle works with or without an HDR preset and requires"
-              + " no sign-out or data clear. Switching HDR presets may require clearing Netflix app"
-              + " data so Netflix requests a fresh ESN and deviceConfig.");
+          "Requires Widevine L1 (keep the bootloader locked), Zygisk Next and Vector installed,"
+              + " and Netflix in Ember's Vector scope. The HEVC hardware codec toggle works with or"
+              + " without an HDR preset and requires no sign-out or data clear. Switching HDR"
+              + " presets may require clearing Netflix app data so Netflix requests a fresh ESN"
+              + " and deviceConfig.");
 
   public static final Fix SYSTEM_FONT =
       new Fix(
@@ -103,8 +104,9 @@ public final class DisplayFeature implements Feature {
             "display.vector",
             false,
             "Vector",
-            "The Xposed framework that loads Ember's per-app refresh rate hook into the system"
-                + " framework. Formerly called LSPosed.",
+            "The Xposed framework that loads Ember's hooks (per-app refresh rate, finer media"
+                + " volume, Volume-Up disable, stylus VRR/UAH, Netflix HDR/HEVC, and China-ROM"
+                + " Google/Theme Store hooks). Formerly called LSPosed.",
             "Tap Download Vector and save the release zip.\n"
                 + "Tap Open KernelSU, go to Modules → Install from storage and pick the zip.\n"
                 + "Soft reboot, then open Ember again. Vector has no app icon: its settings open from"

@@ -11,7 +11,8 @@ final class WifiDashboard {
     WifiStatus s = WifiStatus.read(h.root(), assets);
     CapabilityRepository capability = new CapabilityRepository(h.root());
     DriverRepository driver = new DriverRepository(assets, h.root());
-    Boolean bands = s.bands.equals("7") ? true : s.bands.equals("3") ? false : null;
+    boolean native6g = s.bands.equals("native");
+    Boolean bands = (s.bands.equals("7") || native6g) ? true : s.bands.equals("3") ? false : null;
     Boolean applied =
         s.pending
             ? null
@@ -21,7 +22,9 @@ final class WifiDashboard {
     return Arrays.asList(
         new DashboardControl(
             "Wi-Fi 7 / 6 GHz access",
-            "Saved setting · applies after a reboot",
+            native6g
+                ? "Native · 6 GHz unrestricted by ROM"
+                : "Saved setting · applies after a reboot",
             "Wi-Fi: " + s.connection,
             bands,
             "wifi",
@@ -29,7 +32,7 @@ final class WifiDashboard {
                 + " width you actually get.",
             "The tablet goes back to 2.4 and 5 GHz after the next reboot. 6 GHz networks will no"
                 + " longer be available.",
-            capability::set)
+            native6g ? null : capability::set)
             .fixes(WifiFeature.ACCESS),
         new DashboardControl(
             "Custom Wi-Fi driver",

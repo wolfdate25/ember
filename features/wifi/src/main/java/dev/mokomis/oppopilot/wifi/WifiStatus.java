@@ -30,8 +30,10 @@ final class WifiStatus {
                 + assets.text("oppopilot/wifi/runtime.sh")
                 + "\n"
                 + "bands=$(sed -n 's/^[[:space:]]*BandCapability=//p'"
-                + " /mnt/vendor/persist/wlan/WCNSS_qcom_cfg.ini)\n"
-                + "case \"$bands\" in 3|7) echo bands=$bands;; *) echo bands=unknown;; esac\n"
+                + " /mnt/vendor/persist/wlan/WCNSS_qcom_cfg.ini 2>/dev/null || true)\n"
+                + "case \"$bands\" in 3|7) echo bands=$bands;; '') if [ -f"
+                + " /mnt/vendor/persist/wlan/WCNSS_qcom_cfg.ini ]; then echo bands=native; else echo"
+                + " bands=unknown; fi;; *) echo bands=unknown;; esac\n"
                 + "installed=no; owned=no\n"
                 + "if [ -f \"$W/ready\" ] && [ -f \"$W/patched.ko\" ] && [ \"$(sha"
                 + " \"$W/patched.ko\")\" = \"$PATCHED_SHA\" ]; then installed=yes; fi\n"

@@ -4,6 +4,7 @@ package dev.mokomis.oppopilot.stylus;
 import dev.mokomis.oppopilot.core.PropStore;
 import dev.mokomis.oppopilot.core.RootExecutor;
 import dev.mokomis.oppopilot.core.Shell;
+import dev.mokomis.oppopilot.core.VectorCli;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -34,16 +35,32 @@ public final class StylusRepository {
     public final int whitelistedCount;
     public final boolean hasBackup;
     public final boolean touchXmlPresent;
+    /** Whether Ember's stylus hooks logged ready in system_server since the last soft reboot. */
+    public final boolean hooksReady;
+    /** Whether Vector's log could be queried (false when Zygisk Next / Vector is absent). */
+    public final boolean hooksKnown;
 
     public GlobalState(
         boolean uahBoost,
         int whitelistedCount,
         boolean hasBackup,
         boolean touchXmlPresent) {
+      this(uahBoost, whitelistedCount, hasBackup, touchXmlPresent, false, false);
+    }
+
+    public GlobalState(
+        boolean uahBoost,
+        int whitelistedCount,
+        boolean hasBackup,
+        boolean touchXmlPresent,
+        boolean hooksReady,
+        boolean hooksKnown) {
       this.uahBoost = uahBoost;
       this.whitelistedCount = whitelistedCount;
       this.hasBackup = hasBackup;
       this.touchXmlPresent = touchXmlPresent;
+      this.hooksReady = hooksReady;
+      this.hooksKnown = hooksKnown;
     }
   }
 
@@ -222,19 +239,27 @@ public final class StylusRepository {
     load();
   }
 
-  /** Reads Stylus state (UAH boost toggle, whitelist count, backup presence). */
+  /** Reads Stylus state (UAH boost toggle, whitelist count, backup presence, hook readiness). */
   public GlobalState readGlobalState() throws Exception {
-    String out =
-        root.run(
-            guards()
-                + "echo \"uah=$(getprop " + StylusSettings.UAH_BOOST + ")\"\n"
-                + "if [ -f \"$R/original.xml\" ]; then echo 'backup=1'; else echo 'backup=0'; fi\n"
-                + "if [ -f \"$D\" ]; then echo 'xml=1'; base64 \"$D\" | tr -d '\\n'; echo; "
-                + "else echo 'xml=0'; echo 'ABSENT'; fi\n");
+    VectorCli.Snapshot snap = VectorCli.cached(root);
+    StringBuilder script =
+        new StringBuilder(guards())
+            .append("echo \"uah=$(getprop ").append(StylusSettings.UAH_BOOST).append(")\"\n")
+            .append("if [ -f \"$R/original.xml\" ]; then echo 'backup=1'; else echo 'backup=0'; fi\n")
+            .append("if [ -f \"$D\" ]; then echo 'xml=1'; base64 \"$D\" | tr -d '\\n'; echo; ")
+            .append("else echo 'xml=0'; echo 'ABSENT'; fi\n");
+    if (snap == null) {
+      script
+          .append(VectorCli.SHELL_HELPER)
+          .append("if [ -f \"$APK\" ]; then echo \"hook=$(vcli log cat | grep -c 'Ember stylus hooks ready in system' || true)\"; fi\n");
+    }
+    String out = root.run(script.toString());
     boolean uah = false;
     boolean backup = false;
     boolean xmlPresent = false;
     int count = 0;
+    boolean hooksReady = snap != null && snap.hasLog("Ember stylus hooks ready in system");
+    boolean hooksKnown = snap != null && snap.daemonPresent;
     String[] lines = out.split("\\n");
     for (int i = 0; i < lines.length; i++) {
       String line = lines[i].trim();
@@ -242,6 +267,12 @@ public final class StylusRepository {
         uah = StylusSettings.isUahBoostEnabled(line.substring(4));
       } else if (line.startsWith("backup=")) {
         backup = "1".equals(line.substring(7));
+      } else if (line.startsWith("hook=")) {
+        try {
+          hooksReady = Integer.parseInt(line.substring(5).trim()) > 0;
+          hooksKnown = true;
+        } catch (NumberFormatException ignored) {
+        }
       } else if (line.startsWith("xml=")) {
         xmlPresent = "1".equals(line.substring(4));
         if (xmlPresent && i + 1 < lines.length && !"ABSENT".equals(lines[i + 1].trim())) {
@@ -255,7 +286,7 @@ public final class StylusRepository {
         }
       }
     }
-    return new GlobalState(uah, count, backup, xmlPresent);
+    return new GlobalState(uah, count, backup, xmlPresent, hooksReady, hooksKnown);
   }
 
   public String setUahBoost(boolean enabled) throws Exception {

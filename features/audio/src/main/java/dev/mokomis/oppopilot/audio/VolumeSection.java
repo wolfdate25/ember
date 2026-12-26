@@ -86,17 +86,22 @@ final class VolumeSection {
     Views.statusRow(body, label, on, on ? "ON" : "OFF");
 
     if (!s.hooksKnown)
-      Views.caption(
-          body, "Saved setting. It applies once Ember's audio hook has loaded in system_server.");
+      Views.callout(
+          body,
+          Views.Tone.WARNING,
+          "Zygisk Next / Vector not detected",
+          "This fix runs as a system_server hook through Zygisk Next and Vector. Install Zygisk"
+              + " Next and Vector in KernelSU (see Recovery → Setup checklist), enable Ember for"
+              + " System Framework in Vector, then soft reboot.");
     else if (s.hooksReady)
-      Views.caption(body, "Ember's audio hook is loaded, so changes apply right away.");
+      Views.caption(body, "Ember's audio hook is loaded in system_server, so changes apply right away.");
     else
       Views.callout(
           body,
-          Views.Tone.INFO,
-          null,
-          "Ember's audio hook hasn't loaded yet. Save your choice, then do a soft reboot so it"
-              + " takes effect. (First time only, or after re-rooting.)");
+          Views.Tone.WARNING,
+          "Audio hook not loaded yet",
+          "Make sure Ember is enabled for System Framework in Vector, then do a soft reboot so"
+              + " this setting takes effect.");
 
     Runnable apply =
         () ->

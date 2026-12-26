@@ -22,10 +22,14 @@ public final class CapabilityRepository {
   public String inspect() throws Exception {
     return root.run(
         prefix()
-            + "grep -E '^[[:space:]]*BandCapability=' \"$F\"\n"
+            + "bc=$(grep -E '^[[:space:]]*BandCapability=' \"$F\" || true)\n"
+            + "if [ -n \"$bc\" ]; then echo \"$bc\"; else echo 'BandCapability: not set (6 GHz"
+            + " unrestricted in INI)'; fi\n"
             + "echo 'Changing the configured value requires a reboot; it does not prove a current 6"
             + " GHz connection.'\n"
-            + "if [ -f \"$F.wifi7toggle.stock\" ] || [ -f \"$F.bak\" ]; then echo 'Legacy stock"
+            + "if [ -z \"$bc\" ]; then echo 'No BandCapability restriction present in stock INI (6"
+            + " GHz toggle not needed on this ROM)';\n"
+            + "elif [ -f \"$F.wifi7toggle.stock\" ] || [ -f \"$F.bak\" ]; then echo 'Legacy stock"
             + " backup is present (validated again before write)';\n"
             + "elif [ -f /data/adb/oppopilot/wifi-capability-stock.ini ]; then echo 'Ember stock"
             + " baseline recorded (validated again before write)';\n"
